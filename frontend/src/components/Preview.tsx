@@ -46,6 +46,33 @@ export default function Preview({ sb }: { sb: Sandbox }) {
     }
   };
 
+  // Opening a link to a port nobody listens on gets an empty reply, so start the file server
+  // first. The tab is opened right away (inside the click, so it isn't blocked as a pop-up) and
+  // pointed at the preview once something answers.
+  const startAndOpen = async () => {
+    const url = st?.url;
+    if (!url) return;
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    setBusy(true);
+    try {
+      let now = await api.startStatic(sb.id);
+      for (let i = 0; i < 15 && now.listening !== "any"; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        now = await api.preview(sb.id);
+      }
+      setSt(now);
+      if (now.listening !== "any") throw new Error(`The file server didn't come up on port ${now.port}`);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank", "noopener");
+    } catch (e) {
+      tab?.close();
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!st) return <div className="card" style={{ height: 160 }} aria-busy="true" />;
 
   if (!st.enabled || !st.url) {
@@ -79,7 +106,7 @@ export default function Preview({ sb }: { sb: Sandbox }) {
             <p>
               {live ? "Open it from any device on your tailnet."
                 : state === "loopback" ? "Restart the server bound to 0.0.0.0 so it can be reached from outside the sandbox."
-                : `Start a dev server on 0.0.0.0:${st.port} in the terminal, ask the agent to, or serve /workspace as static files.`}
+                : `Until something serves on 0.0.0.0:${st.port} the link gets an empty reply. Serve & open starts a file server on /workspace; for a dev server, start it in the terminal or ask the agent to. Servers stop when the sandbox restarts.`}
             </p>
           </div>
         </div>
@@ -89,9 +116,16 @@ export default function Preview({ sb }: { sb: Sandbox }) {
             <button className="btn btn-sm" onClick={() => navigator.clipboard?.writeText(st.url!).then(() => toast("success", "Link copied"))}>
               Copy
             </button>
-            <a className={`btn btn-sm ${live ? "btn-primary" : ""}`} href={st.url} target="_blank" rel="noopener noreferrer">
-              Open <Icon name="external" size={13} />
-            </a>
+            {live || state !== "none" ? (
+              <a className={`btn btn-sm ${live ? "btn-primary" : ""}`} href={st.url} target="_blank" rel="noopener noreferrer">
+                Open <Icon name="external" size={13} />
+              </a>
+            ) : (
+              <button className="btn btn-sm btn-primary" disabled={busy} onClick={startAndOpen}
+                title="Nothing is serving yet: start the file server on /workspace, then open it">
+                Serve &amp; open <Icon name="external" size={13} />
+              </button>
+            )}
           </div>
         </div>
       </div>
