@@ -12,8 +12,13 @@ Metering: responses are requested uncompressed, and the token usage of each Mess
 (from the JSON body, or the `message_start` / `message_delta` events of a stream) is appended
 to USAGE_DIR/<key digest>.jsonl, which Kiln reads. The relayed bytes are never changed.
 
-Holds: while KEYS_DIR/<key digest>.hold exists (Kiln creates it when a run is over its budget),
-that key's new requests wait instead of going upstream, until Kiln removes the hold or the key.
+Holds: while KEYS_DIR/<key digest>.hold (the owner's: over budget, stuck) or .hold-lane (the
+account is at its usage limit) exists, that key's new requests wait instead of going upstream,
+until Kiln removes the hold or the key.
+
+Accounts: KILN_UPSTREAM_TOKENS maps account ids ("1", "2") to tokens. A key's file holds the
+account its requests go to (empty: "1"). The rate-limit headers of each account's latest response
+are kept in USAGE_DIR/_account-<id>.json, so Kiln can see when an account is at its limit.
 """
 
 import asyncio
@@ -23,7 +28,19 @@ import os
 import ssl
 import time
 
-TOKEN = os.environ.pop("KILN_UPSTREAM_TOKEN", "")
+def _tokens() -> dict:
+    raw = os.environ.pop("KILN_UPSTREAM_TOKENS", "")
+    single = os.environ.pop("KILN_UPSTREAM_TOKEN", "")
+    try:
+        tokens = {str(k): str(v) for k, v in json.loads(raw).items() if v} if raw else {}
+    except (ValueError, AttributeError):
+        tokens = {}
+    if single and "1" not in tokens:
+        tokens["1"] = single
+    return tokens
+
+
+TOKENS = _tokens()
 UP_HOST = os.environ.get("KILN_UPSTREAM_HOST", "api.anthropic.com")
 UP_PORT = int(os.environ.get("KILN_UPSTREAM_PORT", "443"))
 UP_TLS = os.environ.get("KILN_UPSTREAM_TLS", "1") == "1"
@@ -38,6 +55,8 @@ IDLE = 600  # seconds without data before a stalled stream is dropped
 DROP = {"connection", "keep-alive", "proxy-connection", "proxy-authorization", "transfer-encoding", "te",
         "trailer", "upgrade", "host", "authorization", "x-api-key", "content-length", "anthropic-beta",
         "expect", "accept-encoding"}
+HOLDS = (".hold", ".hold-lane")
+RATE_HEADERS = ("anthropic-ratelimit-", "retry-after")
 METERED_USAGE = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 _ctx = ssl.create_default_context() if UP_TLS else None
@@ -51,6 +70,31 @@ def key_digest(key: str) -> str:
 def key_ok(key: str) -> bool:
     digest = key_digest(key)
     return bool(digest) and os.path.isfile(os.path.join(KEYS_DIR, digest))
+
+
+def key_account(digest: str) -> str:
+    """The account a key's requests go to (written into its file by Kiln)."""
+    try:
+        with open(os.path.join(KEYS_DIR, digest)) as f:
+            return f.read(16).strip() or "1"
+    except OSError:
+        return "1"
+
+
+def record_limits(account: str, status: int, headers: dict) -> None:
+    """Keep the rate-limit headers of the account's latest response (values only, no token)."""
+    limits = {k: v[:200] for k, v in headers.items() if k.startswith(RATE_HEADERS)}
+    if not limits and status != 429:
+        return
+    try:
+        os.makedirs(USAGE_DIR, exist_ok=True)
+        path = os.path.join(USAGE_DIR, f"_account-{account}.json")
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"t": round(time.time(), 3), "s": status, "h": limits}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 class Meter:
@@ -139,11 +183,11 @@ class Meter:
         return self.usage
 
 
-def record_usage(digest: str, model: str, status: int, meter: Meter) -> None:
+def record_usage(digest: str, model: str, status: int, meter: Meter, account: str = "1") -> None:
     usage = meter.finish()
     if not usage or not digest:
         return
-    rec = {"t": round(time.time(), 3), "m": model[:80], "s": status,
+    rec = {"t": round(time.time(), 3), "m": model[:80], "s": status, "a": account,
            "in": usage.get("input_tokens", 0), "cr": usage.get("cache_read_input_tokens", 0),
            "cw": usage.get("cache_creation_input_tokens", 0), "cw1h": meter.cache_1h,
            "out": usage.get("output_tokens", 0)}
@@ -157,12 +201,14 @@ def record_usage(digest: str, model: str, status: int, meter: Meter) -> None:
 
 async def wait_while_held(digest: str, key: str) -> str | None:
     """None to go ahead, or why not."""
-    hold = os.path.join(KEYS_DIR, digest + ".hold")
+    holds = [os.path.join(KEYS_DIR, digest + h) for h in HOLDS]
     start = time.monotonic()
-    while os.path.exists(hold):
+    while any(os.path.exists(h) for h in holds):
         if not key_ok(key):
             return "This run's key isn't valid (the run has ended or Kiln restarted)"
         if time.monotonic() - start > HOLD_MAX:
+            if os.path.exists(holds[1]):
+                return "This run's Claude account is at its usage limit"
             return "This run is paused by its owner (over its budget)"
         await asyncio.sleep(1)
     return None
@@ -215,6 +261,10 @@ async def handle(r, w) -> None:
             return await reply(w, 401, "This run's key isn't valid (the run has ended or Kiln restarted)")
         body = await asyncio.wait_for(r.readexactly(length), 120)
         digest = key_digest(key)
+        account = key_account(digest)
+        token = TOKENS.get(account)
+        if not token:
+            return await reply(w, 503, f"Claude account {account} has no token in Kiln")
         if (why := await wait_while_held(digest, key)) is not None:
             return await reply(w, 401 if "key" in why else 503, why)
         path = target.split("?")[0]
@@ -227,10 +277,10 @@ async def handle(r, w) -> None:
 
         betas = [b.strip() for b in headers.get("anthropic-beta", "").split(",") if b.strip()]
         out = [f"{method} {target} HTTP/1.1", f"Host: {UP_HOST}", f"Content-Length: {length}", "Connection: close"]
-        if TOKEN.startswith("sk-ant-api"):
-            out.append(f"x-api-key: {TOKEN}")
+        if token.startswith("sk-ant-api"):
+            out.append(f"x-api-key: {token}")
         else:
-            out.append(f"Authorization: Bearer {TOKEN}")
+            out.append(f"Authorization: Bearer {token}")
             if OAUTH_BETA not in betas:
                 betas.append(OAUTH_BETA)
         if betas:
@@ -255,6 +305,10 @@ async def handle(r, w) -> None:
                 await w.drain()
                 rheaders = {x.split(":", 1)[0].strip().lower(): x.split(":", 1)[1].strip()
                             for x in rlines[1:] if ":" in x}
+                try:
+                    record_limits(account, int(rlines[0].split(" ")[1]), rheaders)
+                except (IndexError, ValueError):
+                    pass
                 meter = None
                 if model and "content-encoding" not in rheaders:
                     meter = Meter("chunked" in rheaders.get("transfer-encoding", "").lower(),
@@ -273,7 +327,7 @@ async def handle(r, w) -> None:
                         status = int(rlines[0].split(" ")[1])
                     except (IndexError, ValueError):
                         status = 0
-                    record_usage(digest, model, status, meter)
+                    record_usage(digest, model, status, meter, account)
     except (OSError, asyncio.IncompleteReadError, TimeoutError, ssl.SSLError):
         pass
     finally:
@@ -284,8 +338,8 @@ async def handle(r, w) -> None:
 
 
 async def main() -> None:
-    if not TOKEN:
-        raise SystemExit("KILN_UPSTREAM_TOKEN is not set")
+    if not TOKENS:
+        raise SystemExit("KILN_UPSTREAM_TOKENS is not set")
     server = await asyncio.start_server(handle, "0.0.0.0", LISTEN_PORT, limit=MAX_HEAD)
     async with server:
         await server.serve_forever()

@@ -89,6 +89,7 @@ Push messages are end-to-end encrypted (Web Push) and signed with a key generate
 claude setup-token        # on any machine signed in to your Claude subscription; copy the token
 cd /opt/agent-hub/backend
 sudo -u agenthub ../.venv/bin/python -m app.set_secret claude    # paste it (input is hidden)
+sudo -u agenthub ../.venv/bin/python -m app.set_secret claude2   # optional: a second subscription
 sudo -u agenthub ../.venv/bin/python -m app.set_secret github    # optional, to push branches
 sudo systemctl restart agent-hub
 ```
@@ -97,6 +98,9 @@ sudo systemctl restart agent-hub
   terms allow it for your own use, so keep Kiln single-user. Revoke it from your Claude
   account settings if you think it leaked. It never enters a sandbox: the **Claude gateway**
   holds it (see [Agent runs](#agent-runs)).
+- **A second Claude account (optional):** sign in to the other subscription, run
+  `claude setup-token` there and store it with `set_secret claude2`. See
+  [Two accounts](#two-claude-accounts) for how Kiln uses it.
 - **GitHub:** create a *fine-grained* token at GitHub → Settings → Developer settings, with
   **only the repositories** agents may work on and **Contents: read and write**. Leave
   **Workflows** off, so agent branches can't change GitHub Actions workflows (and keep
@@ -292,6 +296,36 @@ queued → running → succeeded | failed | cancelled | timed_out
 
 Every log line is redacted for known secrets (and common token shapes) before it is stored or
 streamed.
+
+### Two Claude accounts
+
+With a second token set, each sandbox runs on **one** account, picked in its Settings tab
+(default: account 1). The accounts are separate lanes, not a pool: one piece of work never
+spans both, and a run never moves to the other account when one is at its limit. Anthropic's
+terms allow more than one subscription, but the Claude Code legal page assumes "ordinary,
+individual usage", so Kiln keeps each account's use looking like one person's.
+
+- **Each account's own token.** The gateway holds both tokens. A run's key is registered with
+  its account, and the gateway sends that key's requests with that account's token only.
+- **Limits.** The gateway keeps the rate-limit headers of each account's latest response.
+  When an account returns a 429, or a unified status of `rejected`, Kiln treats it as limited
+  until the reset time the headers give (else `retry-after`, else 5 minutes). Then:
+  - its running agents are held at the gateway and their time limits pause;
+  - new runs on it are refused, with the time the limit lifts;
+  - queued tasks wait instead of pausing the queue;
+  - a run the limit stopped gets a *continue* task at the front of its queue, so it picks up
+    (same branch and session) by itself at the reset.
+- **Usage.** `GET /api/accounts` gives each account's metered usage over the last 5 hours and
+  7 days (tokens, and cost estimated at API prices), whether it's limited, and its sandboxes.
+
+### Missions
+
+A mission is one goal worked on by one or more agents, each owning tasks (`missions`, `agents`,
+`tasks` tables). It's the base for multi-agent work: today every run is a **one-agent
+mission** with a single `solo` agent and one task, and continuing a run adds an agent to the same
+mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
+/api/missions/{id}` (with its agents and tasks) and `GET /api/missions/{id}/events?after=<ts>`
+(its agents' logs merged in order, each event tagged with `agent_id` and `parent_id`).
 
 ### Where a run starts, and what the preview shows
 

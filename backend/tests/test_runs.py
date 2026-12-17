@@ -213,11 +213,11 @@ def test_secrets_are_redacted_and_only_in_the_agent_env(admin, svc, runs, backen
     assert all(TOKEN not in json.dumps(e or {}) and GH_TOKEN not in json.dumps(e or {}) for _, e in backend.exec_calls)
     assert TOKEN not in json.dumps(admin.get("/api/system").json())
     # The gateway holds the token; the run's key was registered and is gone now the run is over.
-    assert backend.gateway["spec"]["environment"]["KILN_UPSTREAM_TOKEN"] == TOKEN
+    assert json.loads(backend.gateway["spec"]["environment"]["KILN_UPSTREAM_TOKENS"]) == {"1": TOKEN}
     assert "kiln-sb-" + sb["id"] in backend.gateway["networks"]
     assert backend.gateway["keys"] == set()
-    added = [c for c in backend.gateway_calls if c[:2] == ["sh", "-c"] and "touch" in c[2]]
-    assert len(added) == 1 and added[0][-1] == gateway.key_digest(env["CLAUDE_CODE_OAUTH_TOKEN"])
+    added = [c for c in backend.gateway_calls if c[:2] == ["sh", "-c"] and "printf" in c[2]]
+    assert len(added) == 1 and added[0][-2:] == [gateway.key_digest(env["CLAUDE_CODE_OAUTH_TOKEN"]), "1"]
 
 
 def test_direct_token_mode_is_still_available(admin, runs, backend, settings, monkeypatch):

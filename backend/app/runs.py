@@ -140,6 +140,11 @@ class RunManager:
         from .taskqueue import TaskQueue
 
         self.queue = TaskQueue(self)
+        from .accounts import Lanes
+        from .missions import Missions
+
+        self.missions = Missions(db)
+        self.lanes = Lanes(self)
 
     # ---- queries -------------------------------------------------------------
 
@@ -241,6 +246,9 @@ class RunManager:
             raise SandboxError(f"Unknown runner {runner!r}")
         if problem := agent.problem():
             raise SandboxError(problem)
+        account = self.lanes.account_of(sb)
+        if runner == "claude-code":
+            self.lanes.check_start(account)
         host = self.sandboxes.host_state()
         if host.free_disk < s.min_free_disk:
             reason = (f"Only {host.free_disk / 2**30:.0f} GB of disk is free; runs need at least "
@@ -261,8 +269,10 @@ class RunManager:
                       max_turns=min(max_turns or s.run_max_turns_default, s.run_max_turns_max),
                       branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
                       built_on=built_on,
-                      budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None)
+                      budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None,
+                      account=account)
             self.db.insert_run(run)
+            self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
                                                            **({"continues": continue_from} if continue_from else {})})
         self.emit(run, {"type": "status", "state": "queued"})
@@ -403,7 +413,7 @@ class RunManager:
                 continue
             hooks[h.event] = max(hooks.get(h.event, 0), h.wait)
             matchers.setdefault(h.event, set()).add(h.matcher_of(run))
-        return RunSpec(run_id=run.id, container_id=sb.container_id or "", prompt=run.prompt,
+        return RunSpec(run_id=run.id, container_id=sb.container_id or "", prompt=run.prompt, account=run.account or "1",
                        timeout=run.timeout, max_turns=run.max_turns, branch=run.branch or "",
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
                        # one matcher only if every handler of the event agrees; else all calls
@@ -834,6 +844,14 @@ class RunManager:
                 self.on_finished(run, sb.name)
             except Exception:  # noqa: BLE001
                 log.exception("run notification failed")
+        try:
+            from .usage import RunUsage
+
+            fresh = self.db.get_run(run.id) or run
+            await self.lanes.run_ended(fresh)
+            self.missions.finish_run(fresh, RunUsage.load(fresh.usage).model or None)
+        except Exception:  # noqa: BLE001  (the run itself is done and recorded)
+            log.exception("recording the end of run %s's agent failed", run.id)
         self.db.audit("system", "run.finish", run.sandbox_id, ok=state == "succeeded",
                       detail={"run": run.id, "state": state, "commit": commit, "pushed": pushed,
                               "cost_usd": run.cost_usd})

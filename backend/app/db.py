@@ -1,4 +1,4 @@
-"""SQLite storage: sandboxes, agent runs (with their event logs) and the audit log."""
+"""SQLite storage: sandboxes, agent runs (with their event logs), missions and the audit log."""
 
 from __future__ import annotations
 
@@ -119,6 +119,49 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
 );
 CREATE INDEX IF NOT EXISTS queued_tasks_sandbox ON queued_tasks(sandbox_id, position);
 
+-- A mission is one goal from the owner, worked on by one or more agents (missions.py). Today
+-- every run is a one-agent mission; an agent's work and log are its run's.
+CREATE TABLE IF NOT EXISTS missions (
+    id           TEXT PRIMARY KEY,
+    sandbox_id   TEXT NOT NULL,
+    goal         TEXT NOT NULL,
+    mode         TEXT NOT NULL,          -- single (one agent) | mission (a lead with builders)
+    state        TEXT NOT NULL,          -- running | succeeded | failed | cancelled | timed_out
+    account      TEXT NOT NULL,          -- the Claude account (lane) all its agents use
+    created_at   REAL NOT NULL,
+    finished_at  REAL
+);
+CREATE INDEX IF NOT EXISTS missions_sandbox ON missions(sandbox_id, created_at);
+
+CREATE TABLE IF NOT EXISTS agents (
+    id           TEXT PRIMARY KEY,
+    mission_id   TEXT NOT NULL,
+    parent_id    TEXT,                   -- the agent that delegated to it; NULL: reports to the owner
+    role         TEXT NOT NULL,          -- solo | lead | builder | scout | reviewer
+    run_id       TEXT,                   -- its process, log and branch
+    model        TEXT,
+    state        TEXT NOT NULL,
+    created_at   REAL NOT NULL,
+    finished_at  REAL
+);
+CREATE INDEX IF NOT EXISTS agents_mission ON agents(mission_id);
+CREATE INDEX IF NOT EXISTS agents_run ON agents(run_id);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id           TEXT PRIMARY KEY,
+    mission_id   TEXT NOT NULL,
+    parent_id    TEXT,                   -- the task it was split from
+    title        TEXT NOT NULL,
+    brief        TEXT NOT NULL,          -- JSON: the delegate brief (objective, owns, done_when, ...)
+    owner_agent  TEXT,                   -- the one agent allowed to write its files
+    depends_on   TEXT NOT NULL,          -- JSON list of task ids
+    state        TEXT NOT NULL,          -- pending | running | done | failed | cancelled
+    report       TEXT,                   -- JSON: the agent's report, checked by Kiln
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_mission ON tasks(mission_id);
+
 CREATE TABLE IF NOT EXISTS run_events (
     run_id  TEXT NOT NULL,
     seq     INTEGER NOT NULL,
@@ -156,6 +199,10 @@ MIGRATIONS = [
     ("runs", "start_mode", "TEXT"),             # base | continue | on | merged | gone (workspace.prepare)
     ("runs", "start_sha", "TEXT"),              # where the run's branch started
     ("runs", "prev_head", "TEXT"),              # what /workspace had checked out before the run
+    ("sandboxes", "account", "TEXT"),           # the Claude account its runs use (accounts.py); NULL: "1"
+    ("runs", "account", "TEXT"),
+    ("runs", "mission_id", "TEXT"),
+    ("runs", "agent_id", "TEXT"),
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -185,6 +232,7 @@ class Sandbox:
     approval_rules: str | None = None    # actions that need the owner's OK (owner.py)
     queue_paused: bool = False           # queued tasks wait (taskqueue.py)
     queue_note: str | None = None
+    account: str | None = None           # Claude account for its runs (accounts.py); None: "1"
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
@@ -232,6 +280,9 @@ class Run:
     start_mode: str | None = None
     start_sha: str | None = None
     prev_head: str | None = None
+    account: str | None = None
+    mission_id: str | None = None
+    agent_id: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
@@ -343,6 +394,42 @@ class Database:
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def runs_started_since(self, ts: float) -> list[Run]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE started_at >= ? ORDER BY started_at",
+                                      (ts,)).fetchall()
+        return [Run(**dict(r)) for r in rows]
+
+    # ---- missions, agents, tasks ---------------------------------------------------
+
+    def insert_row(self, table: str, row: dict[str, Any]) -> None:
+        assert table in ("missions", "agents", "tasks")
+        with self._lock:
+            self._conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                               tuple(row.values()))
+
+    def update_row(self, table: str, row_id: str, **changes: Any) -> None:
+        assert table in ("missions", "agents", "tasks")
+        sets = ", ".join(f"{k} = ?" for k in changes)
+        with self._lock:
+            self._conn.execute(f"UPDATE {table} SET {sets} WHERE id = ?", (*changes.values(), row_id))
+
+    def get_row(self, table: str, row_id: str) -> dict[str, Any] | None:
+        assert table in ("missions", "agents", "tasks")
+        with self._lock:
+            row = self._conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
+        return dict(row) if row else None
+
+    def rows(self, table: str, order: str = "created_at", limit: int = 1000, **where: Any) -> list[dict[str, Any]]:
+        assert table in ("missions", "agents", "tasks") and order in ("created_at", "created_at DESC")
+        q, args = f"SELECT * FROM {table} WHERE 1=1", []
+        for k, v in where.items():
+            assert k.isidentifier()
+            q += f" AND {k} = ?"
+            args.append(v)
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(f"{q} ORDER BY {order} LIMIT ?", (*args, limit))]
 
     # ---- owner requests ------------------------------------------------------
 

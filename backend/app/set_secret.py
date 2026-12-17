@@ -2,6 +2,7 @@
 
     cd /opt/agent-hub/backend
     sudo -u agenthub ../.venv/bin/python -m app.set_secret claude    # from `claude setup-token`
+    sudo -u agenthub ../.venv/bin/python -m app.set_secret claude2   # a second subscription (optional)
     sudo -u agenthub ../.venv/bin/python -m app.set_secret github    # fine-grained GitHub token
     sudo -u agenthub ../.venv/bin/python -m app.set_secret github --clear
     sudo systemctl restart agent-hub
@@ -19,6 +20,8 @@ from .set_password import DEFAULT_ENV, set_key
 
 SECRETS = {
     "claude": ("CLAUDE_CODE_OAUTH_TOKEN", "Claude token (output of `claude setup-token`)"),
+    "claude2": ("CLAUDE_CODE_OAUTH_TOKEN_2", "Second Claude account's token (`claude setup-token`, signed in "
+                                             "to the other subscription)"),
     "github": ("GITHUB_TOKEN", "GitHub fine-grained token (Contents: read and write, selected repos)"),
 }
 

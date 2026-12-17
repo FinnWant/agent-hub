@@ -82,9 +82,11 @@ async def lifespan(app: FastAPI):
         seed_demo(svc)
     app.state.monitor = Monitor(svc)
     task = asyncio.create_task(app.state.monitor.run()) if config.settings.stats_interval > 0 else None
+    lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
     yield
-    if task:
-        task.cancel()
+    for t in (task, lanes):
+        if t:
+            t.cancel()
 
 
 def seed_demo(svc: SandboxService) -> None:
@@ -258,7 +260,8 @@ def system(_: Admin, svc: Svc) -> dict:
         "preview": {"enabled": s.previews_enabled, "host": s.preview_host.rstrip(".") or None,
                     "ports": s.preview_port_range},
         # Only whether credentials exist, never their values.
-        "agent": {"claude_token": bool(s.claude_code_oauth_token) or s.demo_mode,
+        "agent": {"claude_token": bool(s.claude_tokens) or s.demo_mode,
+                  "claude_accounts": sorted(s.claude_tokens) or (["1"] if s.demo_mode else []),
                   "github_token": bool(s.github_token) or s.demo_mode,
                   "model": s.agent_model or None,
                   "run_timeout_default": s.run_timeout_default,
@@ -346,6 +349,7 @@ class SandboxSettings(BaseModel):
     approval_rules: str | None = Field(default=None, max_length=5000)  # "" removes them
     # "" goes back to the repository's default branch; applies from the next run.
     base_branch: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
+    account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
@@ -353,7 +357,8 @@ def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Re
                    runs: Runs) -> dict:
     sb = svc.update_settings(sandbox_id, auth.client_ip(request), allow_push=body.allow_push,
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
-                             approval_rules=body.approval_rules, base_branch=body.base_branch)
+                             approval_rules=body.approval_rules, base_branch=body.base_branch,
+                             account=body.account)
     return sandbox_out(sb, runs)
 
 
@@ -711,6 +716,40 @@ def live_runs(_: Admin, svc: Svc, runs: Runs) -> list[dict]:
     names = {sb.id: sb.name for sb in svc.list()}
     return [{**run_out(r), "sandbox_name": names.get(r.sandbox_id)}
             for r in runs.db.list_runs(states=ACTIVE_RUN_STATES, limit=50)]
+
+
+# ---------------------------------------------------------------------------
+# Claude accounts (accounts.py) and missions (missions.py)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/accounts")
+def accounts(_: Admin, runs: Runs) -> list[dict]:
+    """Each Claude account: configured or not, at its limit until when, usage over 5 h and 7 days."""
+    return runs.lanes.summary()
+
+
+@app.get("/api/missions")
+def list_missions(_: Admin, svc: Svc, runs: Runs, sandbox_id: str | None = Query(None, max_length=40),
+                  limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+    if sandbox_id:
+        svc.get(sandbox_id)
+    return runs.missions.list(sandbox_id, limit)
+
+
+@app.get("/api/missions/{mission_id}")
+def get_mission(mission_id: str, _: Admin, runs: Runs) -> dict:
+    view = runs.missions.view(mission_id)
+    if view is None:
+        raise HTTPException(404, "No such mission")
+    return view
+
+
+@app.get("/api/missions/{mission_id}/events")
+def mission_events(mission_id: str, _: Admin, runs: Runs, after: float = Query(0.0, ge=0)) -> list[dict]:
+    """All its agents' events after time `after`, in order, each with agent_id and parent_id."""
+    if runs.db.get_row("missions", mission_id) is None:
+        raise HTTPException(404, "No such mission")
+    return runs.missions.events(mission_id, after)
 
 
 @app.get("/api/runs/{run_id}")
