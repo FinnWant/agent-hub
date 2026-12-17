@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type Sandbox, type SystemInfo } from "../lib/api";
-import { ago, bytes, repoLabel } from "../lib/format";
+import { ago, bytes, clock, repoLabel } from "../lib/format";
 import { navigate, pillarPath, useQuery, useTitle } from "../lib/router";
 import { BackLink } from "../components/BackLink";
 import { noteSandboxOpened } from "../components/SidebarActivity";
@@ -190,6 +190,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
         <button className="toggle" role="switch" aria-checked={sb.allow_push} aria-labelledby="push-label"
           disabled={saving || (!canPush && !sb.allow_push)} onClick={togglePush} />
       </div>
+      <AccountSetting sb={sb} system={system} onChanged={onChanged} />
       <BaseBranchSetting sb={sb} onChanged={onChanged} />
       <ChecksSetting sb={sb} onChanged={onChanged} />
       <OwnerSettings sb={sb} onChanged={onChanged} />
@@ -211,6 +212,67 @@ function Settings({ sb, system, onChanged, onDestroy }: {
           <Icon name="trash" /> Destroy…
         </button>
       </div>
+    </div>
+  );
+}
+
+function AccountSetting({ sb, system, onChanged }: {
+  sb: Sandbox;
+  system: SystemInfo | null;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const configured = system?.agent.claude_accounts ?? [];
+  const current = sb.account ?? "1";
+  const [saving, setSaving] = useState(false);
+  const [limits, setLimits] = useState<Record<string, number | null>>({});
+  const shown = configured.length > 1 || current !== "1";
+  useEffect(() => {
+    if (!shown) return;
+    api.accounts()
+      .then((list) => setLimits(Object.fromEntries(list.map((a) => [a.id, a.limited_until]))))
+      .catch(() => {});
+  }, [shown, sb.account]);
+  if (!shown) return null;
+  const pick = async (account: string) => {
+    if (account === current) return;
+    setSaving(true);
+    try {
+      await api.updateSandbox(sb.id, { account });
+      toast("success", `Runs here use account ${account} from the next run`);
+      onChanged();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const until = limits[current];
+  return (
+    <div className="card checks-setting">
+      <div>
+        <label htmlFor="claude-account"><strong>Claude account</strong></label>
+        <p>
+          The subscription this sandbox's runs use. The accounts are kept apart: a run never moves to the other
+          account, even when this one reaches its usage limit. Then its runs pause and carry on by themselves at
+          the reset.
+        </p>
+      </div>
+      <div className="checks-row">
+        <select id="claude-account" className="input" value={current} disabled={saving}
+          onChange={(e) => pick(e.target.value)}>
+          {["1", "2"].map((id) => (
+            <option key={id} value={id} disabled={!configured.includes(id)}>
+              Account {id}{configured.includes(id) ? "" : " (no token)"}
+            </option>
+          ))}
+        </select>
+      </div>
+      {until && (
+        <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+          Account {current} is at its usage limit until {clock(until)}.
+        </p>
+      )}
     </div>
   );
 }

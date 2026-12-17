@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { PageBack } from "../components/BackLink";
-import { api, type Sandbox, type SystemInfo } from "../lib/api";
-import { ago, bytes, gib, repoLabel } from "../lib/format";
+import { api, type Account, type Sandbox, type SystemInfo } from "../lib/api";
+import { ago, bytes, clock, gib, repoLabel } from "../lib/format";
 import { navigate, useTitle } from "../lib/router";
 import { usePoll } from "../lib/usePoll";
 import { Dialog, Icon, Kbd, StatusDot, useToast } from "../components/ui";
@@ -46,6 +46,7 @@ export default function Home() {
       </header>
 
       <HostPanel system={system.data} />
+      {(system.data?.agent.claude_accounts.length ?? 0) > 1 && <AccountsPanel />}
 
       <div className="section-title">
         All sandboxes <span className="line" />
@@ -71,6 +72,50 @@ export default function Home() {
         />
       )}
     </div>
+  );
+}
+
+function tokens(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+  return String(n);
+}
+
+/** The two Claude subscriptions as lanes: each one's state and what its runs used lately. */
+function AccountsPanel() {
+  const accounts = usePoll(api.accounts, 15000);
+  const list = (accounts.data ?? []).filter((a) => a.configured);
+  if (!list.length) return null;
+  return (
+    <section className="card" aria-label="Claude accounts" style={{ marginTop: 16 }}>
+      <div className="meters">
+        {list.map((a: Account) => {
+          const h5 = a.usage["5h"];
+          return (
+            <div className="meter" key={a.id}>
+              <div className="meter-label">
+                <span>{a.label}</span>
+                <span className="mono">{a.running} running</span>
+              </div>
+              <div className="meter-value">
+                {a.limited_until
+                  ? <>At limit <small>until {clock(a.limited_until)}</small></>
+                  : <>{tokens(h5.input + h5.output)} <small>tokens, last 5 h</small></>}
+              </div>
+              <div className="legend">
+                <span className="mono">
+                  {h5.runs} run{h5.runs === 1 ? "" : "s"} · ~${h5.cost_est.toFixed(2)} at API prices · 7 d ~$
+                  {a.usage["7d"].cost_est.toFixed(2)}
+                </span>
+              </div>
+              <div className="legend">
+                <span>{a.sandboxes.length ? a.sandboxes.map((s) => s.name).join(", ") : "No sandboxes"}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
