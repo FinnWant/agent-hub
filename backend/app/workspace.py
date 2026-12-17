@@ -61,6 +61,7 @@ class Workspace(Protocol):
     def prepare(self, sb: Sandbox, run: Run, log, start_from: str | None = None,
                 build_on: str | None = None) -> str: ...
     def sync(self, sb: Sandbox, base: str | None, log) -> str: ...
+    def clone(self, sb: Sandbox, log) -> str: ...
     def finalize(self, sb: Sandbox, run: Run, log) -> Finalized: ...
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool: ...
 
@@ -324,24 +325,7 @@ class GitWorkspace:
         branch, which the diff and push compare against either way. Sets run.start_sha (where the
         branch started), run.prev_head (what was checked out before) and run.start_mode."""
         s = config.settings
-        state = self._sh(sb, STATE_SCRIPT).splitlines()[-1]
-        base = sb.base_branch
-        if state != "git":
-            if sb.repo_url:
-                if state == "files":
-                    raise WorkspaceError("/workspace has files but no git repository, so the repo can't be "
-                                         "cloned into it. Clear it in the terminal or create a new sandbox.")
-                log(f"Cloning {sb.repo_url}")
-                bundle = self._host_clone_bundle(sb.repo_url)
-                p = Path(self.in_bundle)
-                self.backend.put_file(sb.container_id or "", str(p.parent), p.name, bundle)
-                head = self._sh(sb, CLONE_SCRIPT.format(bundle=self.in_bundle), {"AH_REPO_URL": sb.repo_url})
-                base = base or head.splitlines()[-1]
-            else:
-                log("No repository: initialising one in /workspace")
-                base = base or self._sh(sb, INIT_SCRIPT).splitlines()[-1]
-        elif not base:
-            base = self._sh(sb, DEFAULT_BRANCH_SCRIPT).splitlines()[-1]
+        state, base = self._ensure_repo(sb, log)
         if start_from and not BRANCH_RE.fullmatch(start_from):
             raise WorkspaceError(f"Can't continue from branch {start_from!r}")
         if build_on and not BRANCH_RE.fullmatch(build_on):
@@ -376,6 +360,34 @@ class GitWorkspace:
         else:
             log(f"On branch {run.branch} from {start_from or base}")
         return base
+
+    def _ensure_repo(self, sb: Sandbox, log) -> tuple[str, str]:
+        """Clone the repository into /workspace (or init one) if there's none yet. Returns the
+        workspace's state before ("git", "empty", "files") and the base branch."""
+        state = self._sh(sb, STATE_SCRIPT).splitlines()[-1]
+        base = sb.base_branch
+        if state != "git":
+            if sb.repo_url:
+                if state == "files":
+                    raise WorkspaceError("/workspace has files but no git repository, so the repo can't be "
+                                         "cloned into it. Clear it in the terminal or create a new sandbox.")
+                log(f"Cloning {sb.repo_url}")
+                bundle = self._host_clone_bundle(sb.repo_url)
+                p = Path(self.in_bundle)
+                self.backend.put_file(sb.container_id or "", str(p.parent), p.name, bundle)
+                head = self._sh(sb, CLONE_SCRIPT.format(bundle=self.in_bundle), {"AH_REPO_URL": sb.repo_url})
+                base = base or head.splitlines()[-1]
+            else:
+                log("No repository: initialising one in /workspace")
+                base = base or self._sh(sb, INIT_SCRIPT).splitlines()[-1]
+        elif not base:
+            base = self._sh(sb, DEFAULT_BRANCH_SCRIPT).splitlines()[-1]
+        return state, base
+
+    def clone(self, sb: Sandbox, log) -> str:
+        """Clone the sandbox's repository now, before any run (runs do it themselves otherwise).
+        Returns the base branch. Nothing happens if /workspace is a repository already."""
+        return self._ensure_repo(sb, log)[1]
 
     def sync(self, sb: Sandbox, base: str | None, log) -> str:
         """Bring `base` (default: the sandbox's base branch) up to date with the remote. Returns a
@@ -581,6 +593,11 @@ class FakeWorkspace:
         msg = f"{base or sb.base_branch or 'main'} is up to date with {sb.repo_url}"
         log(msg)
         return msg
+
+    def clone(self, sb: Sandbox, log) -> str:
+        if sb.repo_url:
+            log(f"Cloning {sb.repo_url}")
+        return sb.base_branch or "main"
 
     def forget(self, sb: Sandbox) -> None:
         pass

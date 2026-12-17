@@ -192,3 +192,10 @@ def test_every_run_is_a_one_agent_mission(admin):
     later = admin.get(f"/api/missions/{run['mission_id']}/events", params={"after": evs[-2]["ts"]}).json()
     assert later == evs[-1:]
     assert admin.get("/api/missions/nope").status_code == 404
+
+
+def test_clone_now(admin, workspace):
+    sb = make_sandbox(admin, repo_url="https://github.com/example/repo")
+    r = admin.post(f"/api/sandboxes/{sb['id']}/clone", headers=CSRF)
+    assert r.status_code == 200 and r.json() == {"base_branch": "main"}
+    assert admin.get(f"/api/sandboxes/{sb['id']}").json()["base_branch"] == "main"

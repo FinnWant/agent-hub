@@ -327,6 +327,14 @@ mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
 /api/missions/{id}` (with its agents and tasks) and `GET /api/missions/{id}/events?after=<ts>`
 (its agents' logs merged in order, each event tagged with `agent_id` and `parent_id`).
 
+### Evals
+
+`evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
+is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`). See
+[evals/README.md](evals/README.md). `POST /api/sandboxes/{id}/clone` clones a sandbox's
+repository before its first run. The harness uses it to pin each task to a commit, and it's
+handy for browsing a repository's files before anything has run.
+
 ### Where a run starts, and what the preview shows
 
 - A new run **builds on the latest succeeded run that made changes**: its branch starts from

@@ -1,0 +1,22 @@
+{
+  "id": "kiln-queue-limit-setting",
+  "title": "Make the queue's size limit a setting",
+  "repo_url": "https://github.com/FinnWant/agent-hub",
+  "base_commit": "58cf2319ca5e3c0ae1db9e5249427e59af365924",
+  "template": "python",
+  "kind": "multi-file",
+  "timeout_minutes": 30,
+  "max_turns": 80,
+  "prompt": "The task queue (backend/app/taskqueue.py) holds at most 20 tasks per sandbox, hard-coded as MAX_QUEUED. Make it a setting instead: a `queue_max` field on Settings in backend/app/config.py, read from the QUEUE_MAX environment variable, default 20, used by the queue when it checks the limit (read at the time of the check, so a changed setting applies). Document it in deploy/env.example next to the other agent-run settings. Add tests.",
+  "acceptance": {
+    "files": {
+      "backend/tests/test_eval_hidden_kiln_queue_limit_setting.py": "import dataclasses\n\nfrom app import config\nfrom tests.conftest import CSRF\nfrom tests.test_runs import make_sandbox\n\n\ndef test_default_is_twenty():\n    assert config.Settings().queue_max == 20\n\n\ndef test_queue_limit_follows_the_setting(admin, monkeypatch):\n    monkeypatch.setattr(config, \"settings\", dataclasses.replace(config.settings, queue_max=2))\n    sb = make_sandbox(admin)\n    url = f\"/api/sandboxes/{sb['id']}/queue\"\n    assert admin.patch(url, json={\"paused\": True}, headers=CSRF).status_code == 200  # so tasks stay queued\n    for i in range(2):\n        assert admin.post(url, json={\"prompt\": f\"task {i}\"}, headers=CSRF).status_code == 201\n    r = admin.post(url, json={\"prompt\": \"one too many\"}, headers=CSRF)\n    assert r.status_code == 409 and \"2\" in r.text\n"
+    },
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eval_hidden_kiln_queue_limit_setting.py",
+    "timeout": 600
+  },
+  "regression": {
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --deselect tests/test_detached.py::test_kill_ends_the_whole_session",
+    "timeout": 600
+  }
+}

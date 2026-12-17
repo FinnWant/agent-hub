@@ -362,3 +362,23 @@ def test_checkout_switches_the_workspace_branch(env, origin):
         w.checkout(sb, "trunk")
     with pytest.raises(WorkspaceError, match="isn't in the sandbox"):
         (b.ws / "dirty.txt").unlink() or w.checkout(sb, "agent/ffffffffffff")
+
+
+def test_clone_now_and_a_run_from_a_branch_only_the_sandbox_has(env, origin, tmp_path):
+    """What the eval harness does: clone before any run, pin a local branch to a commit, run on it."""
+    w, b = env
+    sb, logs = sandbox(url=f"file://{origin}"), []
+    assert w.clone(sb, logs.append) == "trunk" and (b.ws / "README.md").exists()
+    assert w.clone(sb, logs.append) == "trunk"                     # a repository already: nothing to do
+    pinned = git("rev-parse", "HEAD", cwd=b.ws)
+    seed = tmp_path / "seed"                                        # the remote moves on
+    (seed / "later.txt").write_text("later\n")
+    git("add", "-A", cwd=seed)
+    git("commit", "-q", "-m", "later", cwd=seed)
+    git("push", "-q", str(origin), "trunk", cwd=seed)
+    git("branch", "eval-base", pinned, cwd=b.ws)
+    sb.base_branch = "eval-base"
+    r = run()
+    assert w.prepare(sb, r, logs.append) == "eval-base"
+    assert r.start_sha == pinned and not (b.ws / "later.txt").exists()
+    assert any("starts from the sandbox's copy" in line for line in logs)

@@ -1,0 +1,53 @@
+"""The harness's own logic, without a Kiln: task files, scoring, comparison.
+
+    python3 -m pytest -q evals
+"""
+
+import json
+
+import run_evals as ev
+
+
+def rec(task, ok, state="succeeded", cost=1.0, pinned=True, regression=True):
+    return {"task": task, "kind": "single-file", "state": state, "pinned": pinned, "cost_est": cost,
+            "duration_s": 600, "usage": {"input": 1000, "output": 100},
+            "acceptance": {"passed": ok}, "regression": {"passed": regression}}
+
+
+def scored(*recs):
+    for r in recs:
+        r["verified"] = ev.verified(r)
+    return list(recs)
+
+
+def test_task_files_are_valid():
+    tasks = ev.load_tasks()
+    assert len(tasks) >= 5 and len({t["id"] for t in tasks}) == len(tasks)
+    for t in tasks:
+        assert len(t["base_commit"]) == 40 and t["acceptance"]["files"]
+        assert all(p.startswith("backend/tests/test_eval_hidden_") for p in t["acceptance"]["files"])
+
+
+def test_verified_needs_hidden_tests_regression_and_the_pinned_commit():
+    assert ev.verified(rec("a", True))
+    assert not ev.verified(rec("a", False))
+    assert not ev.verified(rec("a", True, regression=False))
+    assert not ev.verified(rec("a", True, pinned=False))
+    assert not ev.verified({**rec("a", True), "harness_error": "boom"})
+
+
+def test_metrics_and_amplification(capsys):
+    a = scored(rec("t1", True), rec("t2", True), rec("t3", False), rec("t4", True))
+    b = scored(rec("t1", True, cost=2), rec("t2", False), rec("t3", False), rec("t4", True, cost=2))
+    m = ev.metrics(a)
+    assert m["verified"] == 3 and m["success"] == 0.75 and m["false_success"] == 0.25
+    assert m["cost_per_verified"] == round(4 / 3, 2)
+    ev.compare(a, b)
+    out = capsys.readouterr().out
+    assert "error amplification (B failures / A failures): 2.00" in out and "t2: pass -> fail" in out
+
+
+def test_results_round_trip(tmp_path):
+    p = tmp_path / "x.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in scored(rec("t1", True))))
+    assert ev.load_results([str(p)])[0]["task"] == "t1"

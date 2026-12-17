@@ -1,0 +1,22 @@
+{
+  "id": "kiln-health-uptime",
+  "title": "Report uptime in the health check",
+  "repo_url": "https://github.com/FinnWant/agent-hub",
+  "base_commit": "58cf2319ca5e3c0ae1db9e5249427e59af365924",
+  "template": "python",
+  "kind": "single-file",
+  "timeout_minutes": 30,
+  "max_turns": 80,
+  "prompt": "Add `uptime_s` to the JSON of GET /api/health (backend/app/main.py): whole seconds since the Kiln process started, as an integer. It should keep counting correctly across requests and not depend on the wall clock being stable (use a monotonic clock). Add a test.",
+  "acceptance": {
+    "files": {
+      "backend/tests/test_eval_hidden_kiln_health_uptime.py": "import time\n\n\ndef test_uptime(client):\n    first = client.get(\"/api/health\").json()[\"uptime_s\"]\n    assert isinstance(first, int) and first >= 0\n    time.sleep(1.1)\n    assert client.get(\"/api/health\").json()[\"uptime_s\"] >= first + 1\n"
+    },
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eval_hidden_kiln_health_uptime.py",
+    "timeout": 600
+  },
+  "regression": {
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --deselect tests/test_detached.py::test_kill_ends_the_whole_session",
+    "timeout": 600
+  }
+}

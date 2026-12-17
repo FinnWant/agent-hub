@@ -369,6 +369,27 @@ async def start_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc, r
     return sandbox_out(sb)
 
 
+@app.post("/api/sandboxes/{sandbox_id}/clone")
+async def clone_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs: Runs) -> dict:
+    """Clone the sandbox's repository into /workspace now (the first run does it otherwise)."""
+    from .workspace import WorkspaceError
+
+    sb = svc.get(sandbox_id)
+    if sb.state != "running" or not sb.container_id:
+        raise InvalidTransition("Start the sandbox first")
+    if runs.active_for(sandbox_id):
+        raise InvalidTransition("Wait for the run to finish")
+    try:
+        base = await asyncio.to_thread(runs.workspace.clone, sb, lambda _: None)
+    except WorkspaceError as e:
+        svc.db.audit(auth.client_ip(request), "sandbox.clone", sandbox_id, ok=False, detail={"error": str(e)[:300]})
+        raise SandboxError(str(e)) from e
+    if not sb.base_branch:
+        svc.db.update_sandbox(sb, base_branch=base)
+    svc.db.audit(auth.client_ip(request), "sandbox.clone", sandbox_id, detail={"base": base})
+    return {"base_branch": base}
+
+
 @app.post("/api/sandboxes/{sandbox_id}/sync")
 async def sync_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs: Runs) -> dict:
     """Bring the sandbox's base branch up to date with the remote now (runs do it on their own)."""
