@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import secrets
 import threading
@@ -53,12 +54,31 @@ class HookHandler:
     applies: Callable[[Run], bool] | None = None  # None: every run; else installed only where True
     matcher_for: Callable[[Run], str] | None = None  # a matcher that depends on the run
     installed: bool = True  # False: not a Claude Code hook, but a Kiln command using the channel
+    wait_for: Callable[[Run], int] | None = None  # a wait that depends on the run
 
     def for_run(self, run: Run) -> bool:
         return self.applies is None or bool(self.applies(run))
 
+    def wait_of(self, run: Run) -> int:
+        return self.wait_for(run) if self.wait_for else self.wait
+
     def matcher_of(self, run: Run) -> str | None:
         return self.matcher_for(run) if self.matcher_for else self.matcher
+
+
+_TOOL_LIST = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\|[A-Za-z][A-Za-z0-9_]*)*")
+
+
+def merge_matchers(matchers: set[str | None]) -> str | None:
+    """One matcher for every handler of an event: theirs if they agree, the union if each is a
+    plain list of tool names, else None (every call goes to Kiln, and each handler filters)."""
+    if None in matchers or not matchers:
+        return None
+    if len(matchers) == 1:
+        return next(iter(matchers))
+    if all(_TOOL_LIST.fullmatch(m or "") for m in matchers):
+        return "|".join(sorted({t for m in matchers for t in (m or "").split("|")}))
+    return None
 
 
 async def mark_compaction(manager: RunManager, run: Run, call: HookCall) -> None:
@@ -108,8 +128,11 @@ def default_hooks() -> list[HookHandler]:
     from .verify import stop_handler
 
     from .ledger import ledger_hook
+    from .quality import quality_hooks
 
-    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *owner_hooks(), ledger_hook()]
+    # quality hooks before the owner's: an edit to a protected file is denied without asking anyone
+    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *quality_hooks(), *owner_hooks(),
+            ledger_hook()]
 
 
 class RunManager:
@@ -140,6 +163,11 @@ class RunManager:
         from .taskqueue import TaskQueue
 
         self.queue = TaskQueue(self)
+        from .accounts import Lanes
+        from .missions import Missions
+
+        self.missions = Missions(db)
+        self.lanes = Lanes(self)
 
     # ---- queries -------------------------------------------------------------
 
@@ -241,6 +269,9 @@ class RunManager:
             raise SandboxError(f"Unknown runner {runner!r}")
         if problem := agent.problem():
             raise SandboxError(problem)
+        account = self.lanes.account_of(sb)
+        if runner == "claude-code":
+            self.lanes.check_start(account)
         host = self.sandboxes.host_state()
         if host.free_disk < s.min_free_disk:
             reason = (f"Only {host.free_disk / 2**30:.0f} GB of disk is free; runs need at least "
@@ -261,8 +292,10 @@ class RunManager:
                       max_turns=min(max_turns or s.run_max_turns_default, s.run_max_turns_max),
                       branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
                       built_on=built_on,
-                      budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None)
+                      budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None,
+                      account=account, quality=sb.quality or None)
             self.db.insert_run(run)
+            self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
                                                            **({"continues": continue_from} if continue_from else {})})
         self.emit(run, {"type": "status", "state": "queued"})
@@ -401,13 +434,12 @@ class RunManager:
         for h in self.hooks:
             if not h.installed or not h.for_run(run):
                 continue
-            hooks[h.event] = max(hooks.get(h.event, 0), h.wait)
+            hooks[h.event] = max(hooks.get(h.event, 0), h.wait_of(run))
             matchers.setdefault(h.event, set()).add(h.matcher_of(run))
-        return RunSpec(run_id=run.id, container_id=sb.container_id or "", prompt=run.prompt,
+        return RunSpec(run_id=run.id, container_id=sb.container_id or "", prompt=run.prompt, account=run.account or "1",
                        timeout=run.timeout, max_turns=run.max_turns, branch=run.branch or "",
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
-                       # one matcher only if every handler of the event agrees; else all calls
-                       hook_matchers={e: next(iter(m)) for e, m in matchers.items() if len(m) == 1 and None not in m})
+                       hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))})
 
     async def _ledger(self, sb, run: Run) -> None:
         if run.runner == "claude-code":
@@ -642,7 +674,7 @@ class RunManager:
 
     async def _handle_hook(self, run: Run, proc: RunProcess, call: HookCall) -> None:
         handlers = [h for h in self.hooks if h.event == call.event and h.for_run(run)]
-        waits = any(h.wait > 0 for h in handlers)
+        waits = any(h.wait_of(run) > 0 for h in handlers)
         replies: list[HookReply] = []
         try:
             if handlers and hasattr(proc, "hook_payload"):
@@ -651,6 +683,9 @@ class RunManager:
                 try:
                     if (r := await h.fn(self, run, call)) is not None:
                         replies.append(r)
+                        if r.code == 2 or (r.stdout or {}).get("hookSpecificOutput", {}).get(
+                                "permissionDecision") == "deny":
+                            break  # decided: e.g. a protected file's edit isn't put to the owner
                 except Exception:  # noqa: BLE001  (one handler never breaks the run)
                     log.exception("hook handler for %s failed in run %s", call.event, run.id)
             if waits and hasattr(proc, "reply_hook"):
@@ -784,13 +819,14 @@ class RunManager:
                 except Exception:  # noqa: BLE001
                     log.exception("releasing run %s failed", run.id)
 
-        if state == "succeeded" and run.verify_cmd and run.base_branch:
-            from .verify import run_check
+        from .verify import gate_applies, run_gate
 
-            self._sys(run, f"Running the checks: {run.verify_cmd}")
-            check = await run_check(self, run)
-            self.emit(run, check.event("final"))
-            self.db.update_run(run, verify="passed" if check.passed else "failed")
+        if state == "succeeded" and run.base_branch and gate_applies(run):
+            self._sys(run, f"Running the checks: {run.verify_cmd}" if run.verify_cmd else "Running the quality gates")
+            gate = await run_gate(self, run, "final")
+            self.db.update_run(run, verify="passed" if gate.passed else "failed")
+            if not gate.passed and gate.step != "checks":
+                self._sys(run, f"Quality gate failed: {gate.summary()}")
 
         commit = None
         pushed = False
@@ -834,6 +870,14 @@ class RunManager:
                 self.on_finished(run, sb.name)
             except Exception:  # noqa: BLE001
                 log.exception("run notification failed")
+        try:
+            from .usage import RunUsage
+
+            fresh = self.db.get_run(run.id) or run
+            await self.lanes.run_ended(fresh)
+            self.missions.finish_run(fresh, RunUsage.load(fresh.usage).model or None)
+        except Exception:  # noqa: BLE001  (the run itself is done and recorded)
+            log.exception("recording the end of run %s's agent failed", run.id)
         self.db.audit("system", "run.finish", run.sandbox_id, ok=state == "succeeded",
                       detail={"run": run.id, "state": state, "commit": commit, "pushed": pushed,
                               "cost_usd": run.cost_usd})

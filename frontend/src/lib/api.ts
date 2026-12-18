@@ -29,8 +29,49 @@ export interface Sandbox {
   /** Queued tasks wait while this is on; the queue turns it on itself when a run goes wrong. */
   queue_paused: boolean;
   queue_note: string | null;
+  /** The Claude account ("1" or "2") its runs use; null means account 1. */
+  account: string | null;
+  /** Quality gates beyond the checks (quality.py). */
+  quality: Quality;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
+}
+
+export interface Quality {
+  /** Run after each file edit; {file} is the edited path. "" when off. */
+  fast_cmd: string;
+  /** Path patterns the agent may not change (relative to /workspace). */
+  protected: string[];
+  /** Writes a Cobertura report; coverage of the run's changed lines must reach the floor. */
+  coverage_cmd: string;
+  coverage_file: string;
+  coverage_floor: number;
+}
+
+export interface QualityUpdate {
+  fast_cmd?: string;
+  /** One pattern per line. */
+  protected?: string;
+  coverage_cmd?: string;
+  coverage_file?: string;
+  coverage_floor?: number;
+}
+
+export interface Finding {
+  id: number;
+  run_id: string;
+  kind: string;
+  key: string;
+  detail: string;
+  created_at: number;
+}
+
+export interface Findings {
+  by_kind: Record<string, number>;
+  kinds: Record<string, string>;
+  recurring: { kind: string; key: string; runs: number; times: number; last: number; detail: string }[];
+  recent: Finding[];
+  threshold: number;
 }
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
@@ -38,6 +79,10 @@ export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelle
 export interface Run {
   id: string;
   sandbox_id: string;
+  /** The Claude account the run used, its mission, and its agent in that mission. */
+  account: string | null;
+  mission_id: string | null;
+  agent_id: string | null;
   runner: string;
   prompt: string;
   state: RunState;
@@ -242,6 +287,7 @@ export interface Template {
   preview_port: number;
   built: boolean;
   check_hint: string;
+  quality_hints: Partial<Record<"profile" | "fast_cmd" | "coverage_cmd" | "coverage_file" | "protected", string>>;
 }
 
 export interface SystemInfo {
@@ -269,12 +315,37 @@ export interface SystemInfo {
   preview: { enabled: boolean; host: string | null; ports: string };
   agent: {
     claude_token: boolean;
+    /** Claude accounts with a token on the server, e.g. ["1", "2"]. */
+    claude_accounts: string[];
     github_token: boolean;
     model: string | null;
     run_timeout_default: number;
     run_timeout_max: number;
     run_max_turns_default: number;
   };
+}
+
+export interface AccountUsage {
+  runs: number;
+  requests: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  /** Estimated at API list prices; a subscription isn't billed per token. */
+  cost_est: number;
+}
+
+export interface Account {
+  id: string;
+  label: string;
+  configured: boolean;
+  /** At its usage limit until then (Unix seconds); null when it isn't. */
+  limited_until: number | null;
+  utilization: Record<string, number>;
+  checked_at: number | null;
+  usage: { "5h": AccountUsage; "7d": AccountUsage };
+  running: number;
+  sandboxes: { id: string; name: string }[];
 }
 
 export interface AuditEntry {
@@ -366,9 +437,11 @@ export const api = {
   start: (id: string) => request<Sandbox>("POST", `/sandboxes/${encodeURIComponent(id)}/start`),
   stop: (id: string) => request<Sandbox>("POST", `/sandboxes/${encodeURIComponent(id)}/stop`),
   destroy: (id: string) => request<void>("DELETE", `/sandboxes/${encodeURIComponent(id)}`),
+  accounts: () => request<Account[]>("GET", "/accounts"),
   updateSandbox: (id: string, body: { allow_push?: boolean; verify_cmd?: string; budget_usd?: number; base_branch?: string;
-    approval_rules?: string }) =>
+    approval_rules?: string; account?: string; quality?: QualityUpdate }) =>
     request<Sandbox>("PATCH", `/sandboxes/${encodeURIComponent(id)}`, body),
+  findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
   runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
     max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string }) =>

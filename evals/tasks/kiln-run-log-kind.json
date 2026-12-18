@@ -1,0 +1,22 @@
+{
+  "id": "kiln-run-log-kind",
+  "title": "Filter a run's log by kind",
+  "repo_url": "https://github.com/FinnWant/agent-hub",
+  "base_commit": "58cf2319ca5e3c0ae1db9e5249427e59af365924",
+  "template": "python",
+  "kind": "single-file",
+  "timeout_minutes": 30,
+  "max_turns": 80,
+  "prompt": "GET /api/runs/{run_id}/log (backend/app/main.py) returns every event of a run. Add an optional `kind` query parameter: a comma-separated list of event kinds (for example `system` or `system,result`); when given, only log events whose `kind` is in the list are returned. Status and other events without a kind are left out when filtering. The existing `after` parameter keeps working with it. Add tests.",
+  "acceptance": {
+    "files": {
+      "backend/tests/test_eval_hidden_kiln_run_log_kind.py": "from tests.test_runs import make_sandbox, start, wait_final\n\n\ndef test_kind_filter(admin):\n    sb = make_sandbox(admin)\n    run = start(admin, sb[\"id\"]).json()\n    wait_final(admin, run[\"id\"])\n    everything = admin.get(f\"/api/runs/{run['id']}/log\").json()\n    kinds = {e.get(\"kind\") for e in everything}\n    assert \"system\" in kinds and None in kinds  # status events have no kind\n    system = admin.get(f\"/api/runs/{run['id']}/log\", params={\"kind\": \"system\"}).json()\n    assert system and all(e[\"kind\"] == \"system\" for e in system)\n    two = admin.get(f\"/api/runs/{run['id']}/log\", params={\"kind\": \"system,result\"}).json()\n    assert {e[\"kind\"] for e in two} <= {\"system\", \"result\"} and len(two) >= len(system)\n\n\ndef test_kind_filter_with_after(admin):\n    sb = make_sandbox(admin)\n    run = start(admin, sb[\"id\"]).json()\n    wait_final(admin, run[\"id\"])\n    system = admin.get(f\"/api/runs/{run['id']}/log\", params={\"kind\": \"system\"}).json()\n    later = admin.get(f\"/api/runs/{run['id']}/log\", params={\"kind\": \"system\", \"after\": system[0][\"seq\"]}).json()\n    assert later == system[1:]\n"
+    },
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eval_hidden_kiln_run_log_kind.py",
+    "timeout": 600
+  },
+  "regression": {
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --deselect tests/test_detached.py::test_kill_ends_the_whole_session",
+    "timeout": 600
+  }
+}

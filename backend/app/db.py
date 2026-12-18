@@ -1,4 +1,4 @@
-"""SQLite storage: sandboxes, agent runs (with their event logs) and the audit log."""
+"""SQLite storage: sandboxes, agent runs (with their event logs), missions and the audit log."""
 
 from __future__ import annotations
 
@@ -119,6 +119,63 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
 );
 CREATE INDEX IF NOT EXISTS queued_tasks_sandbox ON queued_tasks(sandbox_id, position);
 
+-- A mission is one goal from the owner, worked on by one or more agents (missions.py). Today
+-- every run is a one-agent mission; an agent's work and log are its run's.
+CREATE TABLE IF NOT EXISTS missions (
+    id           TEXT PRIMARY KEY,
+    sandbox_id   TEXT NOT NULL,
+    goal         TEXT NOT NULL,
+    mode         TEXT NOT NULL,          -- single (one agent) | mission (a lead with builders)
+    state        TEXT NOT NULL,          -- running | succeeded | failed | cancelled | timed_out
+    account      TEXT NOT NULL,          -- the Claude account (lane) all its agents use
+    created_at   REAL NOT NULL,
+    finished_at  REAL
+);
+CREATE INDEX IF NOT EXISTS missions_sandbox ON missions(sandbox_id, created_at);
+
+CREATE TABLE IF NOT EXISTS agents (
+    id           TEXT PRIMARY KEY,
+    mission_id   TEXT NOT NULL,
+    parent_id    TEXT,                   -- the agent that delegated to it; NULL: reports to the owner
+    role         TEXT NOT NULL,          -- solo | lead | builder | scout | reviewer
+    run_id       TEXT,                   -- its process, log and branch
+    model        TEXT,
+    state        TEXT NOT NULL,
+    created_at   REAL NOT NULL,
+    finished_at  REAL
+);
+CREATE INDEX IF NOT EXISTS agents_mission ON agents(mission_id);
+CREATE INDEX IF NOT EXISTS agents_run ON agents(run_id);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id           TEXT PRIMARY KEY,
+    mission_id   TEXT NOT NULL,
+    parent_id    TEXT,                   -- the task it was split from
+    title        TEXT NOT NULL,
+    brief        TEXT NOT NULL,          -- JSON: the delegate brief (objective, owns, done_when, ...)
+    owner_agent  TEXT,                   -- the one agent allowed to write its files
+    depends_on   TEXT NOT NULL,          -- JSON list of task ids
+    state        TEXT NOT NULL,          -- pending | running | done | failed | cancelled
+    report       TEXT,                   -- JSON: the agent's report, checked by Kiln
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_mission ON tasks(mission_id);
+
+-- Problems a quality gate or hook caught (quality.py), counted by kind; the same (kind, key) in
+-- two runs of a sandbox is a recurring problem.
+CREATE TABLE IF NOT EXISTS findings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    sandbox_id  TEXT NOT NULL,
+    run_id      TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- check_failed | fast_check | protected_edit | ...
+    key         TEXT NOT NULL,          -- what it was about: a lint code, a test, a path
+    detail      TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS findings_sandbox ON findings(sandbox_id, kind, key);
+CREATE INDEX IF NOT EXISTS findings_run ON findings(run_id);
+
 CREATE TABLE IF NOT EXISTS run_events (
     run_id  TEXT NOT NULL,
     seq     INTEGER NOT NULL,
@@ -156,6 +213,12 @@ MIGRATIONS = [
     ("runs", "start_mode", "TEXT"),             # base | continue | on | merged | gone (workspace.prepare)
     ("runs", "start_sha", "TEXT"),              # where the run's branch started
     ("runs", "prev_head", "TEXT"),              # what /workspace had checked out before the run
+    ("sandboxes", "account", "TEXT"),           # the Claude account its runs use (accounts.py); NULL: "1"
+    ("runs", "account", "TEXT"),
+    ("runs", "mission_id", "TEXT"),
+    ("runs", "agent_id", "TEXT"),
+    ("sandboxes", "quality", "TEXT"),           # JSON, quality.Quality: fast checks, protected paths, coverage
+    ("runs", "quality", "TEXT"),
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -185,6 +248,8 @@ class Sandbox:
     approval_rules: str | None = None    # actions that need the owner's OK (owner.py)
     queue_paused: bool = False           # queued tasks wait (taskqueue.py)
     queue_note: str | None = None
+    account: str | None = None           # Claude account for its runs (accounts.py); None: "1"
+    quality: str | None = None           # JSON quality gates (quality.py)
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
@@ -232,6 +297,10 @@ class Run:
     start_mode: str | None = None
     start_sha: str | None = None
     prev_head: str | None = None
+    account: str | None = None
+    mission_id: str | None = None
+    agent_id: str | None = None
+    quality: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
@@ -344,6 +413,42 @@ class Database:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def runs_started_since(self, ts: float) -> list[Run]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE started_at >= ? ORDER BY started_at",
+                                      (ts,)).fetchall()
+        return [Run(**dict(r)) for r in rows]
+
+    # ---- missions, agents, tasks ---------------------------------------------------
+
+    def insert_row(self, table: str, row: dict[str, Any]) -> None:
+        assert table in ("missions", "agents", "tasks")
+        with self._lock:
+            self._conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                               tuple(row.values()))
+
+    def update_row(self, table: str, row_id: str, **changes: Any) -> None:
+        assert table in ("missions", "agents", "tasks")
+        sets = ", ".join(f"{k} = ?" for k in changes)
+        with self._lock:
+            self._conn.execute(f"UPDATE {table} SET {sets} WHERE id = ?", (*changes.values(), row_id))
+
+    def get_row(self, table: str, row_id: str) -> dict[str, Any] | None:
+        assert table in ("missions", "agents", "tasks")
+        with self._lock:
+            row = self._conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
+        return dict(row) if row else None
+
+    def rows(self, table: str, order: str = "created_at", limit: int = 1000, **where: Any) -> list[dict[str, Any]]:
+        assert table in ("missions", "agents", "tasks") and order in ("created_at", "created_at DESC")
+        q, args = f"SELECT * FROM {table} WHERE 1=1", []
+        for k, v in where.items():
+            assert k.isidentifier()
+            q += f" AND {k} = ?"
+            args.append(v)
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(f"{q} ORDER BY {order} LIMIT ?", (*args, limit))]
+
     # ---- owner requests ------------------------------------------------------
 
     def insert_request(self, row: dict[str, Any]) -> None:
@@ -396,6 +501,52 @@ class Database:
                 "SELECT seq, ts, data FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                 (run_id, after_seq, limit)).fetchall()
         return [{"seq": r["seq"], "ts": r["ts"], **json.loads(r["data"])} for r in rows]
+
+    # ---- findings (quality.py) ------------------------------------------------
+
+    def add_finding(self, sandbox_id: str, run_id: str, kind: str, key: str, detail: str) -> None:
+        with self._lock:
+            self._conn.execute("INSERT INTO findings (sandbox_id, run_id, kind, key, detail, created_at) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (sandbox_id, run_id, kind, key, detail, time.time()))
+
+    def finding_runs(self, sandbox_id: str, kind: str, key: str) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT DISTINCT run_id FROM findings WHERE sandbox_id = ? AND kind = ? AND key = ?",
+                                      (sandbox_id, kind, key)).fetchall()
+        return {r[0] for r in rows}
+
+    def finding_groups(self, sandbox_id: str) -> list[dict[str, Any]]:
+        """(kind, key) with how many runs and times it came up, the latest detail first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT kind, key, COUNT(DISTINCT run_id) AS runs, COUNT(*) AS times, MAX(created_at) AS last, "
+                "(SELECT detail FROM findings f2 WHERE f2.sandbox_id = f.sandbox_id AND f2.kind = f.kind "
+                " AND f2.key = f.key ORDER BY id DESC LIMIT 1) AS detail "
+                "FROM findings f WHERE sandbox_id = ? GROUP BY kind, key ORDER BY runs DESC, last DESC",
+                (sandbox_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def findings(self, sandbox_id: str | None = None, run_id: str | None = None,
+                 limit: int = 100) -> list[dict[str, Any]]:
+        q, args = "SELECT * FROM findings WHERE 1=1", []
+        if sandbox_id:
+            q += " AND sandbox_id = ?"
+            args.append(sandbox_id)
+        if run_id:
+            q += " AND run_id = ?"
+            args.append(run_id)
+        q += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(q, args).fetchall()]
+
+    def finding_counts(self, sandbox_id: str | None = None, since: float = 0) -> dict[str, int]:
+        q, args = "SELECT kind, COUNT(*) FROM findings WHERE created_at >= ?", [since]
+        if sandbox_id:
+            q += " AND sandbox_id = ?"
+            args.append(sandbox_id)
+        with self._lock:
+            return {r[0]: r[1] for r in self._conn.execute(q + " GROUP BY kind", args).fetchall()}
 
     # ---- queued tasks --------------------------------------------------------
 

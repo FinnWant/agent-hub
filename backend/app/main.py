@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from urllib.parse import urlsplit
 from typing import Annotated, Literal
 
@@ -22,6 +23,7 @@ from .db import ACTIVE_RUN_STATES, Database, Sandbox
 from . import demo, files as files_mod, preview as preview_mod
 from .db import Run
 from .monitor import Monitor
+from .quality import Quality
 from .notify import Notifier, push_endpoint_ok
 from .docker_backend import Backend, BackendError, DockerBackend, FakeBackend, NotManaged
 from .runners import MAX_MESSAGE, RunError, default_runners
@@ -82,9 +84,11 @@ async def lifespan(app: FastAPI):
         seed_demo(svc)
     app.state.monitor = Monitor(svc)
     task = asyncio.create_task(app.state.monitor.run()) if config.settings.stats_interval > 0 else None
+    lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
     yield
-    if task:
-        task.cancel()
+    for t in (task, lanes):
+        if t:
+            t.cancel()
 
 
 def seed_demo(svc: SandboxService) -> None:
@@ -258,7 +262,8 @@ def system(_: Admin, svc: Svc) -> dict:
         "preview": {"enabled": s.previews_enabled, "host": s.preview_host.rstrip(".") or None,
                     "ports": s.preview_port_range},
         # Only whether credentials exist, never their values.
-        "agent": {"claude_token": bool(s.claude_code_oauth_token) or s.demo_mode,
+        "agent": {"claude_token": bool(s.claude_tokens) or s.demo_mode,
+                  "claude_accounts": sorted(s.claude_tokens) or (["1"] if s.demo_mode else []),
                   "github_token": bool(s.github_token) or s.demo_mode,
                   "model": s.agent_model or None,
                   "run_timeout_default": s.run_timeout_default,
@@ -271,7 +276,7 @@ def system(_: Admin, svc: Svc) -> dict:
 def templates(_: Admin, svc: Svc) -> list[dict]:
     return [{"name": t.name, "description": t.description, "image": t.image,
              "preview_port": t.preview_port, "built": svc.backend.image_exists(t.image),
-             "check_hint": t.check_hint}
+             "check_hint": t.check_hint, "quality_hints": t.quality_hints}
             for t in TEMPLATES.values()]
 
 
@@ -286,6 +291,7 @@ def sandbox_out(sb: Sandbox, runs: RunManager | None = None, monitor: Monitor | 
     d["memory_usage"] = monitor.memory.get(sb.id) if monitor and sb.state == "running" else None
     d.pop("volume")
     d.pop("container_id")
+    d["quality"] = asdict(Quality.load(sb.quality))
     if runs is not None:
         last = runs.db.list_runs(sandbox_id=sb.id, limit=1)
         d["last_run"] = ({"id": last[0].id, "state": last[0].state, "created_at": last[0].created_at,
@@ -339,6 +345,15 @@ def get_sandbox(sandbox_id: str, _: Admin, svc: Svc, runs: Runs, mon: Mon) -> di
     return sandbox_out(svc.get(sandbox_id), runs, mon)
 
 
+class QualitySettings(BaseModel):
+    """Fields left out stay as they are; "" turns one off."""
+    fast_cmd: str | None = Field(default=None, max_length=1000)    # after each edit; {file} = the file
+    protected: str | None = Field(default=None, max_length=10_000)  # one path pattern per line
+    coverage_cmd: str | None = Field(default=None, max_length=1000)
+    coverage_file: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$")
+    coverage_floor: int | None = Field(default=None, ge=0, le=100)
+
+
 class SandboxSettings(BaseModel):
     allow_push: bool | None = None
     verify_cmd: str | None = Field(default=None, max_length=1000)  # "" removes the checks
@@ -346,6 +361,8 @@ class SandboxSettings(BaseModel):
     approval_rules: str | None = Field(default=None, max_length=5000)  # "" removes them
     # "" goes back to the repository's default branch; applies from the next run.
     base_branch: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
+    account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
+    quality: QualitySettings | None = None    # quality gates (quality.py), from the next run
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
@@ -353,8 +370,23 @@ def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Re
                    runs: Runs) -> dict:
     sb = svc.update_settings(sandbox_id, auth.client_ip(request), allow_push=body.allow_push,
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
-                             approval_rules=body.approval_rules, base_branch=body.base_branch)
+                             approval_rules=body.approval_rules, base_branch=body.base_branch,
+                             account=body.account,
+                             quality=body.quality.model_dump() if body.quality else None)
     return sandbox_out(sb, runs)
+
+
+@app.get("/api/sandboxes/{sandbox_id}/findings")
+def sandbox_findings(sandbox_id: str, _: Admin, svc: Svc, runs: Runs) -> dict:
+    """Problems the quality gates caught in this sandbox's runs, counted by kind; recurring ones
+    (the same problem in more than one run) are candidates for a new check."""
+    from .quality import KIND_TEXT, recurring
+
+    svc.get(sandbox_id)
+    return {"by_kind": runs.db.finding_counts(sandbox_id), "kinds": KIND_TEXT,
+            "recurring": recurring(runs, sandbox_id, limit=20),
+            "recent": runs.db.findings(sandbox_id=sandbox_id, limit=50),
+            "threshold": config.settings.correction_threshold}
 
 
 @app.post("/api/sandboxes/{sandbox_id}/start")
@@ -362,6 +394,27 @@ async def start_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc, r
     sb = await asyncio.to_thread(svc.start, sandbox_id, auth.client_ip(request))
     await runs.queue.kick(sandbox_id)  # tasks queued while it was stopped
     return sandbox_out(sb)
+
+
+@app.post("/api/sandboxes/{sandbox_id}/clone")
+async def clone_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs: Runs) -> dict:
+    """Clone the sandbox's repository into /workspace now (the first run does it otherwise)."""
+    from .workspace import WorkspaceError
+
+    sb = svc.get(sandbox_id)
+    if sb.state != "running" or not sb.container_id:
+        raise InvalidTransition("Start the sandbox first")
+    if runs.active_for(sandbox_id):
+        raise InvalidTransition("Wait for the run to finish")
+    try:
+        base = await asyncio.to_thread(runs.workspace.clone, sb, lambda _: None)
+    except WorkspaceError as e:
+        svc.db.audit(auth.client_ip(request), "sandbox.clone", sandbox_id, ok=False, detail={"error": str(e)[:300]})
+        raise SandboxError(str(e)) from e
+    if not sb.base_branch:
+        svc.db.update_sandbox(sb, base_branch=base)
+    svc.db.audit(auth.client_ip(request), "sandbox.clone", sandbox_id, detail={"base": base})
+    return {"base_branch": base}
 
 
 @app.post("/api/sandboxes/{sandbox_id}/sync")
@@ -711,6 +764,40 @@ def live_runs(_: Admin, svc: Svc, runs: Runs) -> list[dict]:
     names = {sb.id: sb.name for sb in svc.list()}
     return [{**run_out(r), "sandbox_name": names.get(r.sandbox_id)}
             for r in runs.db.list_runs(states=ACTIVE_RUN_STATES, limit=50)]
+
+
+# ---------------------------------------------------------------------------
+# Claude accounts (accounts.py) and missions (missions.py)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/accounts")
+def accounts(_: Admin, runs: Runs) -> list[dict]:
+    """Each Claude account: configured or not, at its limit until when, usage over 5 h and 7 days."""
+    return runs.lanes.summary()
+
+
+@app.get("/api/missions")
+def list_missions(_: Admin, svc: Svc, runs: Runs, sandbox_id: str | None = Query(None, max_length=40),
+                  limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+    if sandbox_id:
+        svc.get(sandbox_id)
+    return runs.missions.list(sandbox_id, limit)
+
+
+@app.get("/api/missions/{mission_id}")
+def get_mission(mission_id: str, _: Admin, runs: Runs) -> dict:
+    view = runs.missions.view(mission_id)
+    if view is None:
+        raise HTTPException(404, "No such mission")
+    return view
+
+
+@app.get("/api/missions/{mission_id}/events")
+def mission_events(mission_id: str, _: Admin, runs: Runs, after: float = Query(0.0, ge=0)) -> list[dict]:
+    """All its agents' events after time `after`, in order, each with agent_id and parent_id."""
+    if runs.db.get_row("missions", mission_id) is None:
+        raise HTTPException(404, "No such mission")
+    return runs.missions.events(mission_id, after)
 
 
 @app.get("/api/runs/{run_id}")

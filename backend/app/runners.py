@@ -55,6 +55,7 @@ class RunSpec:
     # Continuing a run: the agent's session to resume, and the prompt to use instead if it can't be
     resume_session: str | None = None
     fallback_prompt: str | None = None
+    account: str = "1"   # the Claude account (accounts.py) the agent's requests go to
 
 
 @dataclass
@@ -488,7 +489,8 @@ class ClaudeCodeRunner(ExecRunner):
             spec.prompt = spec.fallback_prompt or spec.prompt
         await self.provision_hooks(spec)
         if self.via_gateway:
-            self._keys[spec.run_id] = await asyncio.to_thread(self.gateway.issue, spec.sandbox_id, spec.run_id)
+            self._keys[spec.run_id] = await asyncio.to_thread(self.gateway.issue, spec.sandbox_id, spec.run_id,
+                                                              spec.account)
         try:
             return await super().start(spec)
         finally:
@@ -514,7 +516,7 @@ class ClaudeCodeRunner(ExecRunner):
         return r.exit_code == 0 and r.output.strip().endswith(f"{sid}.jsonl")
 
     def initial_state(self, spec: RunSpec) -> dict[str, Any]:
-        state: dict[str, Any] = {"sent": 1, "acked": 0}
+        state: dict[str, Any] = {"sent": 1, "acked": 0, "account": spec.account}
         if spec.resume_session:
             state["resumed"] = spec.resume_session
         if digest := self.key_digest(spec.run_id):
@@ -525,7 +527,8 @@ class ClaudeCodeRunner(ExecRunner):
         """Follow an agent that kept running while Kiln restarted. Its gateway key is registered
         again (the gateway may have been replaced since)."""
         if self.via_gateway:
-            await asyncio.to_thread(self.gateway.restore, spec.sandbox_id, spec.run_id, state.get("key_digest") or "")
+            await asyncio.to_thread(self.gateway.restore, spec.sandbox_id, spec.run_id, state.get("key_digest") or "",
+                                    str(state.get("account") or spec.account))
         return await super().attach(spec, state)
 
     async def release(self, run_id: str, container_id: str | None = None) -> None:
@@ -552,7 +555,7 @@ class ClaudeCodeRunner(ExecRunner):
         return x.get("acked", 0) == 0 or x.get("acked", 0) >= x.get("sent", 1)
 
     def problem(self) -> str | None:
-        if not config.settings.claude_code_oauth_token:
+        if not config.settings.claude_tokens:
             return ("No Claude token is configured. On the server run "
                     "`python -m app.set_secret claude` and restart Kiln.")
         return None
@@ -573,7 +576,8 @@ class ClaudeCodeRunner(ExecRunner):
 
     def env(self, spec: RunSpec) -> dict[str, str]:
         if not self.via_gateway:
-            return {"CLAUDE_CODE_OAUTH_TOKEN": config.settings.claude_code_oauth_token, "HOME": "/home/agent",
+            token = config.settings.claude_tokens.get(spec.account, "")
+            return {"CLAUDE_CODE_OAUTH_TOKEN": token, "HOME": "/home/agent",
                     **self.kiln_env(spec)}
         from .gateway import GATEWAY_URL
 

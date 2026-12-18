@@ -1,0 +1,22 @@
+{
+  "id": "kiln-format-size",
+  "title": "Sizes that aren't whole units show a decimal",
+  "repo_url": "https://github.com/FinnWant/agent-hub",
+  "base_commit": "58cf2319ca5e3c0ae1db9e5249427e59af365924",
+  "template": "python",
+  "kind": "single-file",
+  "timeout_minutes": 30,
+  "max_turns": 80,
+  "prompt": "In backend/app/config.py, `format_size` turns a byte count into text like \"2g\". Sizes that aren't a whole number of a unit currently fall back to a smaller unit or raw bytes (1.5 GiB comes out as \"1536m\").\n\nChange it so a size is shown in the largest unit (k, m, g; binary, as now) in which it is at least 1, with at most one decimal place, and no \".0\": 2 GiB is \"2g\", 1.5 GiB is \"1.5g\", 1536 KiB is \"1.5m\", 1536 bytes is \"1.5k\". Sizes under 1 KiB stay plain bytes (\"100\"). Keep `parse_size` able to read everything `format_size` writes. Add tests.",
+  "acceptance": {
+    "files": {
+      "backend/tests/test_eval_hidden_kiln_format_size.py": "from app.config import format_size, parse_size\n\nK, M, G = 1024, 1024**2, 1024**3\n\n\ndef test_whole_units_unchanged():\n    assert format_size(2 * G) == \"2g\"\n    assert format_size(512 * M) == \"512m\"\n    assert format_size(64 * K) == \"64k\"\n    assert format_size(100) == \"100\"\n\n\ndef test_fractions_get_one_decimal():\n    assert format_size(int(1.5 * G)) == \"1.5g\"\n    assert format_size(1536 * K) == \"1.5m\"\n    assert format_size(1536) == \"1.5k\"\n    assert format_size(int(2.5 * G)) == \"2.5g\"\n\n\ndef test_round_trip():\n    for n in (2 * G, int(1.5 * G), 1536 * K, 1536, 100):\n        assert abs(parse_size(format_size(n)) - n) <= n * 0.05\n"
+    },
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eval_hidden_kiln_format_size.py",
+    "timeout": 600
+  },
+  "regression": {
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --deselect tests/test_detached.py::test_kill_ends_the_whole_session",
+    "timeout": 600
+  }
+}

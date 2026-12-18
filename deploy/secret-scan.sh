@@ -9,7 +9,7 @@ ENV_FILE=/opt/agent-hub/.env
 DATA=/opt/agent-hub/data
 
 PATTERNS=$(mktemp); chmod 600 "$PATTERNS"; trap 'rm -f "$PATTERNS"' EXIT
-for key in CLAUDE_CODE_OAUTH_TOKEN GITHUB_TOKEN SESSION_SECRET ADMIN_PASSWORD_HASH; do
+for key in CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_2 GITHUB_TOKEN SESSION_SECRET ADMIN_PASSWORD_HASH; do
   v=$(grep -E "^$key=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true)
   [[ ${#v} -ge 8 ]] && printf '%s\n' "$v" >> "$PATTERNS" && echo "checking $key (${#v} chars)"
 done

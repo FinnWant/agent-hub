@@ -89,6 +89,7 @@ Push messages are end-to-end encrypted (Web Push) and signed with a key generate
 claude setup-token        # on any machine signed in to your Claude subscription; copy the token
 cd /opt/agent-hub/backend
 sudo -u agenthub ../.venv/bin/python -m app.set_secret claude    # paste it (input is hidden)
+sudo -u agenthub ../.venv/bin/python -m app.set_secret claude2   # optional: a second subscription
 sudo -u agenthub ../.venv/bin/python -m app.set_secret github    # optional, to push branches
 sudo systemctl restart agent-hub
 ```
@@ -97,6 +98,9 @@ sudo systemctl restart agent-hub
   terms allow it for your own use, so keep Kiln single-user. Revoke it from your Claude
   account settings if you think it leaked. It never enters a sandbox: the **Claude gateway**
   holds it (see [Agent runs](#agent-runs)).
+- **A second Claude account (optional):** sign in to the other subscription, run
+  `claude setup-token` there and store it with `set_secret claude2`. See
+  [Two accounts](#two-claude-accounts) for how Kiln uses it.
 - **GitHub:** create a *fine-grained* token at GitHub → Settings → Developer settings, with
   **only the repositories** agents may work on and **Contents: read and write**. Leave
   **Workflows** off, so agent branches can't change GitHub Actions workflows (and keep
@@ -248,7 +252,28 @@ queued → running → succeeded | failed | cancelled | timed_out
    agent wants to finish, a Kiln Stop hook runs them in the sandbox; if they fail, the agent
    gets the output and keeps working, up to `VERIFY_MAX_REPAIRS` (3) rounds. After the run Kiln
    runs them once more and records *checks pass* or *checks fail* on the run. Checks prove
-   what the project's tests prove, no more: the agent can edit tests too, so review the diff.
+   what the project's tests prove, no more: the agent can edit tests too, so review the diff
+   (or protect them, below).
+
+   **Quality gates** (optional, per sandbox in Settings; each template suggests a fuller checks
+   profile: lint, types, duplicate code, the dependency rule, tests):
+   - *After each edit:* a quick command run on the file the agent just edited (`ruff check
+     {file}`). A failure goes straight back to the agent (a PostToolUse hook) while the mistake
+     is one edit old.
+   - *Protected files:* path patterns (`tests/acceptance/**`) the agent can't edit (a PreToolUse
+     hook denies it, without asking you). After the run, Kiln compares them with where the run
+     started, so a change made any other way (a shell command) still fails the gate.
+   - *Coverage of changed lines:* a command that writes a Cobertura XML report. The lines the run
+     added or changed must be covered to the floor (default 80%); uncovered lines are listed for
+     the agent.
+
+   The gate runs protected files, then checks, then coverage, at the Stop hook (sharing the
+   repair rounds) and once more after the run; a run that fails it is never pushed.
+   **Findings:** everything a gate or hook catches is recorded by kind and by what it was about
+   (a lint code, a failing test, a path); `GET /api/sandboxes/{id}/findings` and the Settings
+   page count them. The same problem in a second run is *recurring*: it goes into the ledger's
+   "Recurring problems" section for the agent, and you're notified to turn it into a check
+   (`CORRECTION_THRESHOLD`, 2 runs). Corrections become rules, not reminders.
    **Usage and budgets.** The gateway meters every Messages API call made with the run's key
    (from the real responses, so the agent can't fake it): tokens, prompt size, and a cost
    estimate at API list prices (a subscription isn't billed per token). With a budget per run
@@ -292,6 +317,45 @@ queued → running → succeeded | failed | cancelled | timed_out
 
 Every log line is redacted for known secrets (and common token shapes) before it is stored or
 streamed.
+
+### Two Claude accounts
+
+With a second token set, each sandbox runs on **one** account, picked in its Settings tab
+(default: account 1). The accounts are separate lanes, not a pool: one piece of work never
+spans both, and a run never moves to the other account when one is at its limit. Anthropic's
+terms allow more than one subscription, but the Claude Code legal page assumes "ordinary,
+individual usage", so Kiln keeps each account's use looking like one person's.
+
+- **Each account's own token.** The gateway holds both tokens. A run's key is registered with
+  its account, and the gateway sends that key's requests with that account's token only.
+- **Limits.** The gateway keeps the rate-limit headers of each account's latest response.
+  When an account returns a 429, or a unified status of `rejected`, Kiln treats it as limited
+  until the reset time the headers give (else `retry-after`, else 5 minutes). Then:
+  - its running agents are held at the gateway and their time limits pause;
+  - new runs on it are refused, with the time the limit lifts;
+  - queued tasks wait instead of pausing the queue;
+  - a run the limit stopped gets a *continue* task at the front of its queue, so it picks up
+    (same branch and session) by itself at the reset.
+- **Usage.** `GET /api/accounts` gives each account's metered usage over the last 5 hours and
+  7 days (tokens, and cost estimated at API prices), whether it's limited, and its sandboxes.
+
+### Missions
+
+A mission is one goal worked on by one or more agents, each owning tasks (`missions`, `agents`,
+`tasks` tables). It's the base for multi-agent work: today every run is a **one-agent
+mission** with a single `solo` agent and one task, and continuing a run adds an agent to the same
+mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
+/api/missions/{id}` (with its agents and tasks) and `GET /api/missions/{id}/events?after=<ts>`
+(its agents' logs merged in order, each event tagged with `agent_id` and `parent_id`).
+
+### Evals
+
+`evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
+is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`;
+`--gates` turns the quality gates on, to compare against it). See
+[evals/README.md](evals/README.md). `POST /api/sandboxes/{id}/clone` clones a sandbox's
+repository before its first run. The harness uses it to pin each task to a commit, and it's
+handy for browsing a repository's files before anything has run.
 
 ### Where a run starts, and what the preview shows
 

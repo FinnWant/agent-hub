@@ -74,7 +74,10 @@ def kiln_block(manager: RunManager, sb: Sandbox, current: Run) -> str:
             extra.append(f"continues {r.parent_run_id}")
         first = (r.prompt.strip().splitlines() or [""])[0][:100]
         lines.append(f"- {when} UTC, run {r.id} ({first!r}): {what}" + (f"; {', '.join(extra)}" if extra else ""))
-    return "\n".join(lines + ["", END])
+    from .quality import ledger_lines
+
+    lines += [""] + ledger_lines(manager, sb.id)
+    return "\n".join(lines + ([] if lines[-1] == "" else [""]) + [END])
 
 
 def refresh(manager: RunManager, sb: Sandbox, run: Run) -> None:

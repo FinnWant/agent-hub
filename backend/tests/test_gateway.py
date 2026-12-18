@@ -31,11 +31,15 @@ class Upstream(BaseHTTPRequestHandler):
     seen: list[dict] = []
     parts: list[bytes] = [b"event: a\n\n", b"event: b\n\n"]   # streamed, one chunk each
     json_body: bytes | None = None                                # instead: a plain JSON response
+    status = 200
+    extra: dict[str, str] = {}                                    # more response headers
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         Upstream.seen.append({"path": self.path, "headers": dict(self.headers), "body": body})
-        self.send_response(200)
+        self.send_response(Upstream.status)
+        for k, v in Upstream.extra.items():
+            self.send_header(k, v)
         if Upstream.json_body is not None:
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(Upstream.json_body)))
@@ -60,6 +64,7 @@ def proxy(tmp_path):
     Upstream.seen = []
     Upstream.parts = [b"event: a\n\n", b"event: b\n\n"]
     Upstream.json_body = None
+    Upstream.status, Upstream.extra = 200, {}
     up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     threading.Thread(target=up.serve_forever, daemon=True).start()
     port = free_port()
@@ -214,3 +219,80 @@ def test_a_held_request_ends_when_the_key_is_revoked(proxy):
     (keys / DIGEST).unlink()  # the run ended (e.g. the owner stopped it)
     t.join(10)
     assert got["r"] == 401 and Upstream.seen == []
+
+
+SECOND = "sk-ant-oat01-SECOND-TOKEN-" + "y" * 40
+
+
+@pytest.fixture
+def two_account_proxy(tmp_path):
+    """The gateway with both accounts' tokens (as Kiln starts it)."""
+    Upstream.seen, Upstream.json_body = [], None
+    Upstream.parts = [b"event: a\n\n"]
+    Upstream.status, Upstream.extra = 200, {}
+    up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    port = free_port()
+    env = {"KILN_UPSTREAM_TOKENS": json.dumps({"1": REAL, "2": SECOND}), "KILN_UPSTREAM_HOST": "127.0.0.1",
+           "KILN_UPSTREAM_PORT": str(up.server_address[1]), "KILN_UPSTREAM_TLS": "0",
+           "KILN_KEYS_DIR": str(tmp_path), "KILN_LISTEN_PORT": str(port), "PATH": os.environ["PATH"],
+           "KILN_USAGE_DIR": str(tmp_path / "usage")}
+    proc = subprocess.Popen([sys.executable, "-I", "-c", gateway.SOURCE], env=env)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            break
+        except OSError:
+            time.sleep(0.05)
+    yield port, tmp_path
+    proc.terminate()
+    proc.wait(5)
+    up.shutdown()
+
+
+def test_each_key_goes_out_with_its_accounts_token(two_account_proxy):
+    port, keys = two_account_proxy
+    (keys / DIGEST).write_text("2")                      # Kiln registered the key on account 2
+    other = "sk-ant-oat01-kiln-other"
+    (keys / hashlib.sha256(other.encode()).hexdigest()).touch()   # an older key: account 1
+    Upstream.json_body = json.dumps({"usage": {"input_tokens": 5, "output_tokens": 9}}).encode()
+    call(port, body=b'{"model":"claude-sonnet-5-5"}')
+    call(port, key=other, body=b'{"model":"claude-sonnet-5-5"}')
+    auth = [{k.lower(): v for k, v in s["headers"].items()}["authorization"] for s in Upstream.seen]
+    assert auth == [f"Bearer {SECOND}", f"Bearer {REAL}"]
+    assert usage_lines(keys)[0]["a"] == "2"
+    (keys / DIGEST).write_text("3")                      # an account with no token: refused
+    r, body = call(port)
+    assert r.status == 503 and "no token" in json.loads(body)["error"]["message"] and len(Upstream.seen) == 2
+
+
+def test_rate_limit_headers_are_kept_per_account(two_account_proxy):
+    port, keys = two_account_proxy
+    (keys / DIGEST).write_text("2")
+    Upstream.status = 429
+    Upstream.json_body = b'{"type":"error"}'
+    Upstream.extra = {"anthropic-ratelimit-unified-status": "rejected",
+                      "anthropic-ratelimit-unified-reset": "1900000000", "retry-after": "60", "x-other": "no"}
+    r, _ = call(port, body=b'{"model":"claude-opus-5-5"}')
+    assert r.status == 429
+    status = json.loads((keys / "usage" / "_account-2.json").read_text())
+    assert status["s"] == 429 and set(status["h"]) == {"anthropic-ratelimit-unified-status",
+                                                       "anthropic-ratelimit-unified-reset", "retry-after"}
+    assert not (keys / "usage" / "_account-1.json").exists()
+    from app.accounts import limit_until
+
+    assert limit_until(status, now=status["t"]) == 1_900_000_000
+
+
+def test_a_lane_hold_makes_requests_wait(two_account_proxy):
+    port, keys = two_account_proxy
+    (keys / DIGEST).write_text("1")
+    (keys / f"{DIGEST}.hold-lane").touch()
+    got = {}
+    t = threading.Thread(target=lambda: got.update(r=call(port)[0].status))
+    t.start()
+    time.sleep(1.5)
+    assert Upstream.seen == [] and "r" not in got
+    (keys / f"{DIGEST}.hold-lane").unlink()
+    t.join(10)
+    assert got["r"] == 200 and len(Upstream.seen) == 1

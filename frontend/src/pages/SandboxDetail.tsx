@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { api, ApiError, type Sandbox, type SystemInfo } from "../lib/api";
-import { ago, bytes, repoLabel } from "../lib/format";
+import { Fragment, useEffect, useState } from "react";
+import { api, ApiError, type Findings, type Sandbox, type SystemInfo, type Template } from "../lib/api";
+import { ago, bytes, clock, repoLabel } from "../lib/format";
 import { navigate, pillarPath, useQuery, useTitle } from "../lib/router";
 import { BackLink } from "../components/BackLink";
 import { noteSandboxOpened } from "../components/SidebarActivity";
@@ -190,8 +190,11 @@ function Settings({ sb, system, onChanged, onDestroy }: {
         <button className="toggle" role="switch" aria-checked={sb.allow_push} aria-labelledby="push-label"
           disabled={saving || (!canPush && !sb.allow_push)} onClick={togglePush} />
       </div>
+      <AccountSetting sb={sb} system={system} onChanged={onChanged} />
       <BaseBranchSetting sb={sb} onChanged={onChanged} />
       <ChecksSetting sb={sb} onChanged={onChanged} />
+      <QualitySetting sb={sb} onChanged={onChanged} />
+      <FindingsCard sb={sb} />
       <OwnerSettings sb={sb} onChanged={onChanged} />
       <dl className="card kv">
         <dt>Template</dt><dd>{sb.template}</dd>
@@ -211,6 +214,67 @@ function Settings({ sb, system, onChanged, onDestroy }: {
           <Icon name="trash" /> Destroy…
         </button>
       </div>
+    </div>
+  );
+}
+
+function AccountSetting({ sb, system, onChanged }: {
+  sb: Sandbox;
+  system: SystemInfo | null;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const configured = system?.agent.claude_accounts ?? [];
+  const current = sb.account ?? "1";
+  const [saving, setSaving] = useState(false);
+  const [limits, setLimits] = useState<Record<string, number | null>>({});
+  const shown = configured.length > 1 || current !== "1";
+  useEffect(() => {
+    if (!shown) return;
+    api.accounts()
+      .then((list) => setLimits(Object.fromEntries(list.map((a) => [a.id, a.limited_until]))))
+      .catch(() => {});
+  }, [shown, sb.account]);
+  if (!shown) return null;
+  const pick = async (account: string) => {
+    if (account === current) return;
+    setSaving(true);
+    try {
+      await api.updateSandbox(sb.id, { account });
+      toast("success", `Runs here use account ${account} from the next run`);
+      onChanged();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const until = limits[current];
+  return (
+    <div className="card checks-setting">
+      <div>
+        <label htmlFor="claude-account"><strong>Claude account</strong></label>
+        <p>
+          The subscription this sandbox's runs use. The accounts are kept apart: a run never moves to the other
+          account, even when this one reaches its usage limit. Then its runs pause and carry on by themselves at
+          the reset.
+        </p>
+      </div>
+      <div className="checks-row">
+        <select id="claude-account" className="input" value={current} disabled={saving}
+          onChange={(e) => pick(e.target.value)}>
+          {["1", "2"].map((id) => (
+            <option key={id} value={id} disabled={!configured.includes(id)}>
+              Account {id}{configured.includes(id) ? "" : " (no token)"}
+            </option>
+          ))}
+        </select>
+      </div>
+      {until && (
+        <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+          Account {current} is at its usage limit until {clock(until)}.
+        </p>
+      )}
     </div>
   );
 }
@@ -324,6 +388,126 @@ function ChecksSetting({ sb, onChanged }: { sb: Sandbox; onChanged: () => void }
         </button>
       </div>
     </form>
+  );
+}
+
+function QualitySetting({ sb, onChanged }: { sb: Sandbox; onChanged: () => void }) {
+  const toast = useToast();
+  const q = sb.quality;
+  const initial = () => ({
+    fast_cmd: q.fast_cmd, protected: q.protected.join("\n"), coverage_cmd: q.coverage_cmd,
+    coverage_file: q.coverage_file, coverage_floor: String(q.coverage_floor),
+  });
+  const [form, setForm] = useState(initial);
+  const [hints, setHints] = useState<Template["quality_hints"]>({});
+  const [saving, setSaving] = useState(false);
+  const key = JSON.stringify(q);
+  useEffect(() => setForm(initial()), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    api.templates().then((ts) => setHints(ts.find((t) => t.name === sb.template)?.quality_hints ?? {})).catch(() => {});
+  }, [sb.template]);
+  const floor = Number(form.coverage_floor);
+  const valid = Number.isInteger(floor) && floor >= 0 && floor <= 100;
+  const changed = JSON.stringify(form) !== JSON.stringify(initial());
+  const set = (k: keyof ReturnType<typeof initial>) =>
+    (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.updateSandbox(sb.id, { quality: {
+        fast_cmd: form.fast_cmd.trim(), protected: form.protected, coverage_cmd: form.coverage_cmd.trim(),
+        coverage_file: form.coverage_file.trim(), coverage_floor: floor,
+      } });
+      toast("success", "Quality gates saved; they apply from the next run");
+      onChanged();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="card checks-setting" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <div>
+        <strong>Quality gates</strong>
+        <p>
+          More ways to catch a mistake before it lands. All optional; they apply from the next run.
+          {hints.profile && <> A fuller checks command for this template:{" "}
+            <span className="mono">{hints.profile}</span></>}
+        </p>
+      </div>
+      <div>
+        <label htmlFor="fast-cmd"><strong>After each edit</strong></label>
+        <p>A quick check run on the file the agent just edited (<span className="mono">{"{file}"}</span>); a failure
+          goes straight back to the agent, while the mistake is one edit old.</p>
+      </div>
+      <input id="fast-cmd" className="input mono" maxLength={1000} spellCheck={false} autoComplete="off"
+        placeholder={hints.fast_cmd ? `e.g. ${hints.fast_cmd}` : "e.g. ruff check {file}"}
+        value={form.fast_cmd} onChange={set("fast_cmd")} />
+      <div>
+        <label htmlFor="protected"><strong>Protected files</strong></label>
+        <p>One path pattern per line (<span className="mono">**</span> spans folders). The agent can't edit them, and
+          a run that changes them anyway fails its gate. Put acceptance tests here so the agent meets them instead of
+          rewriting them.</p>
+      </div>
+      <textarea id="protected" className="input mono rules-input" rows={3} maxLength={10000} spellCheck={false}
+        placeholder={hints.protected ?? "tests/acceptance/**"} value={form.protected} onChange={set("protected")} />
+      <div>
+        <label htmlFor="coverage-cmd"><strong>Coverage of changed lines</strong></label>
+        <p>A command that writes a Cobertura XML report. When the agent finishes, the lines it added or changed must be
+          covered by tests, at least to the floor.</p>
+      </div>
+      <input id="coverage-cmd" className="input mono" maxLength={1000} spellCheck={false} autoComplete="off"
+        placeholder={hints.coverage_cmd ? `e.g. ${hints.coverage_cmd}` : "e.g. python -m pytest -q --cov=. --cov-report=xml"}
+        value={form.coverage_cmd} onChange={set("coverage_cmd")} />
+      <div className="checks-row">
+        <label htmlFor="coverage-file" className="sr-only">Report file</label>
+        <input id="coverage-file" className="input mono" maxLength={200} spellCheck={false} autoComplete="off"
+          placeholder={hints.coverage_file ?? "coverage.xml"} value={form.coverage_file} onChange={set("coverage_file")} />
+        <label htmlFor="coverage-floor" className="sr-only">Floor (percent)</label>
+        <input id="coverage-floor" className="input mono" inputMode="numeric" value={form.coverage_floor}
+          aria-invalid={!valid} onChange={set("coverage_floor")} style={{ maxWidth: 90 }} />
+        <span className="muted" style={{ whiteSpace: "nowrap" }}>% floor</span>
+      </div>
+      <div className="checks-row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn" type="submit" disabled={saving || !changed || !valid}>{saving ? "Saving…" : "Save"}</button>
+      </div>
+    </form>
+  );
+}
+
+function FindingsCard({ sb }: { sb: Sandbox }) {
+  const [data, setData] = useState<Findings | null>(null);
+  useEffect(() => {
+    api.findings(sb.id).then(setData).catch(() => setData(null));
+  }, [sb.id]);
+  const total = data ? Object.values(data.by_kind).reduce((a, b) => a + b, 0) : 0;
+  if (!data || total === 0) return null;
+  return (
+    <div className="card checks-setting">
+      <div>
+        <strong>What the gates caught</strong>
+        <p>Problems found in this sandbox's runs, by kind. One that comes up in {data.threshold} or more runs is
+          recurring: the agent is told about it in the ledger, and a check or lint rule would stop it for good.</p>
+      </div>
+      <dl className="kv">
+        {Object.entries(data.by_kind).sort((a, b) => b[1] - a[1]).map(([kind, n]) => (
+          <Fragment key={kind}><dt>{data.kinds[kind] ?? kind}</dt><dd>{n}</dd></Fragment>
+        ))}
+      </dl>
+      {data.recurring.length > 0 && (
+        <div>
+          <strong>Recurring</strong>
+          <ul className="findings-list">
+            {data.recurring.map((r) => (
+              <li key={`${r.kind}:${r.key}`}>
+                <span className="mono">{r.key}</span> · {data.kinds[r.kind] ?? r.kind} · {r.runs} runs
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }
 

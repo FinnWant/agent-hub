@@ -1,7 +1,8 @@
 """Tasks queued per sandbox: the next one starts when the current run ends.
 
 A task becomes an ordinary run (RunManager.create), fresh from the base branch or continuing the
-run before it. The queue pauses itself, with a note saying why, when a run doesn't succeed (or
+run before it. While the sandbox's Claude account is at its usage limit, tasks wait for the reset.
+The queue pauses itself, with a note saying why, when a run doesn't succeed (or
 its checks fail) or the next task can't start, so a bad run doesn't set off a chain of them; the
 owner resumes it.
 """
@@ -84,6 +85,10 @@ class TaskQueue:
         """A run ended: start the next task, or pause the queue if the run went wrong."""
         if not self.db.queued_tasks(run.sandbox_id):
             return
+        if run.id in self.m.lanes.lane_stopped:  # its continuation is queued; it starts at the reset
+            self.m.lanes.lane_stopped.discard(run.id)
+            await self.kick(run.sandbox_id)
+            return
         if run.state != "succeeded":
             self._pause(run.sandbox_id, f"Paused: run {run.id} {ENDED.get(run.state, run.state)}")
             return
@@ -108,6 +113,8 @@ class TaskQueue:
             if not items:
                 return None
             task = items[0]
+            if task["runner"] == "claude-code" and self.m.lanes.limited_until(self.m.lanes.account_of(sb)):
+                return None  # the account is at its usage limit: wait for the reset (accounts.Lanes)
             parent = None
             if task["continue_previous"]:
                 last = self.db.list_runs(sandbox_id=sandbox_id, limit=1)

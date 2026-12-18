@@ -59,7 +59,7 @@ class Redactor:
     @classmethod
     def from_settings(cls) -> Redactor:
         s = config.settings
-        return cls([s.claude_code_oauth_token, s.github_token, s.session_secret])
+        return cls([s.claude_code_oauth_token, s.claude_code_oauth_token_2, s.github_token, s.session_secret])
 
     def text(self, value: str) -> str:
         for secret in self.values:

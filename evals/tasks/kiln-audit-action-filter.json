@@ -1,0 +1,22 @@
+{
+  "id": "kiln-audit-action-filter",
+  "title": "Filter the audit log by action",
+  "repo_url": "https://github.com/FinnWant/agent-hub",
+  "base_commit": "58cf2319ca5e3c0ae1db9e5249427e59af365924",
+  "template": "python",
+  "kind": "multi-file",
+  "timeout_minutes": 30,
+  "max_turns": 80,
+  "prompt": "The audit log API (GET /api/audit in backend/app/main.py, backed by Database.list_audit in backend/app/db.py) returns every entry. Add an optional `action` query parameter that keeps only entries whose action starts with the given text, so `?action=run.` returns run.start, run.finish and so on, and `?action=sandbox.create` returns only that action. It must work together with the existing `limit` and `before_id` paging (filter in SQL, not after the fact). Reject values longer than 64 characters with a 422. Add tests.",
+  "acceptance": {
+    "files": {
+      "backend/tests/test_eval_hidden_kiln_audit_action_filter.py": "from tests.conftest import CSRF\nfrom tests.test_runs import make_sandbox, start, wait_final\n\n\ndef test_action_prefix_filter(admin):\n    sb = make_sandbox(admin)\n    run = start(admin, sb[\"id\"]).json()\n    wait_final(admin, run[\"id\"])\n    everything = admin.get(\"/api/audit\").json()\n    assert {e[\"action\"] for e in everything} >= {\"sandbox.create\", \"run.start\"}\n    runs_only = admin.get(\"/api/audit\", params={\"action\": \"run.\"}).json()\n    assert runs_only and all(e[\"action\"].startswith(\"run.\") for e in runs_only)\n    created = admin.get(\"/api/audit\", params={\"action\": \"sandbox.create\"}).json()\n    assert [e[\"action\"] for e in created] == [\"sandbox.create\"]\n\n\ndef test_filter_pages_in_sql(admin):\n    for i in range(2):\n        make_sandbox(admin, name=f\"s{i}\")\n    first = admin.get(\"/api/audit\", params={\"action\": \"sandbox.create\", \"limit\": 1}).json()\n    assert len(first) == 1\n    rest = admin.get(\"/api/audit\", params={\"action\": \"sandbox.create\", \"before_id\": first[-1][\"id\"]}).json()\n    assert len(rest) == 1 and rest[0][\"action\"] == \"sandbox.create\"\n\n\ndef test_long_filter_rejected(admin):\n    assert admin.get(\"/api/audit\", params={\"action\": \"x\" * 65}).status_code == 422\n"
+    },
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_eval_hidden_kiln_audit_action_filter.py",
+    "timeout": 600
+  },
+  "regression": {
+    "command": "cd backend && python3 -m venv /tmp/kiln-eval-venv && /tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt && /tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --deselect tests/test_detached.py::test_kill_ends_the_whole_session",
+    "timeout": 600
+  }
+}

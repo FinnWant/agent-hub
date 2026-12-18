@@ -8,6 +8,7 @@ remove something it didn't create.
 
 from __future__ import annotations
 
+import json
 import shlex
 import uuid
 from dataclasses import dataclass
@@ -521,6 +522,13 @@ class FakeBackend:
         out = ""
         if argv[:2] == ["sh", "-c"] and "touch" in argv[2]:   # touch "$0/$1" KEYS_DIR name
             keys.add(argv[-1])
+        elif argv[:2] == ["sh", "-c"] and "printf" in argv[2]:  # a key and its account: KEYS_DIR digest account
+            keys.add(argv[-2])
+            self.gateway.setdefault("accounts", {})[argv[-2]] = argv[-1]
+        elif argv[:2] == ["sh", "-c"] and "head -c 8192" in argv[2]:  # an account's rate-limit status
+            account = argv[3].rsplit("_account-", 1)[-1].removesuffix(".json")
+            status = self.gateway.get("account_status", {}).get(account)
+            out = json.dumps(status) if status is not None else ""
         elif argv[:2] == ["sh", "-c"] and "tail -c" in argv[2]:  # usage from an offset
             digest = argv[3].rsplit("/", 1)[-1].removesuffix(".jsonl")
             out = usage.get(digest, b"")[int(argv[4]) - 1:][:int(argv[5])].decode()

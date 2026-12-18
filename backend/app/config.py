@@ -130,6 +130,11 @@ class Settings:
     # agent is sent back to fix failing checks before it may stop anyway.
     verify_timeout: int = _int("VERIFY_TIMEOUT", 10 * 60)
     verify_max_repairs: int = _int("VERIFY_MAX_REPAIRS", 3)
+    # Quality gates (quality.py): how long a fast check after an edit may take, and in how many
+    # runs the same problem must come up before it counts as recurring (and the owner is asked
+    # to turn it into a check).
+    fast_check_timeout: int = _int("FAST_CHECK_TIMEOUT", 60)
+    correction_threshold: int = _int("CORRECTION_THRESHOLD", 2)
     # Owner requests (owner.py): how long an approval waits before it is denied, how long a run
     # over its budget waits before it is stopped, how long `kiln-ask` waits before the agent
     # carries on (a later answer arrives as a message), and how often usage is read.
@@ -159,6 +164,10 @@ class Settings:
     # browser and redacted from every stored or streamed log. The Claude token is passed to the
     # agent process only; the GitHub token never enters a sandbox (clone/push happen host-side).
     claude_code_oauth_token: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+    # A second Claude subscription (optional): another lane, never a pool. Each sandbox uses one
+    # account; a run on an account at its usage limit waits for the reset, it never moves to the
+    # other account (accounts.py).
+    claude_code_oauth_token_2: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN_2", "")
     github_token: str = os.getenv("GITHUB_TOKEN", "")
 
     # Built web UI (frontend/dist); served at / when present.
@@ -168,6 +177,11 @@ class Settings:
     db_path: Path = Path(os.getenv("DB_PATH", "data/agent-hub.db")).expanduser()
     demo_mode: bool = _bool("DEMO_MODE", False)
 
+
+    @property
+    def claude_tokens(self) -> dict[str, str]:
+        """Configured Claude accounts: id ("1", "2") -> token."""
+        return {k: v for k, v in (("1", self.claude_code_oauth_token), ("2", self.claude_code_oauth_token_2)) if v}
 
     @property
     def https(self) -> bool:
