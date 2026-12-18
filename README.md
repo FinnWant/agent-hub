@@ -409,6 +409,13 @@ of a mission's lead shows the task board, links to each builder's run, and the q
 decisions. Builders don't appear in the runs list. `GET /api/runs/{id}/mission` returns the same
 for the API. Only the lead's branch is pushed.
 
+Every run page has an **Agents** tab next to **Log** that draws the run's agents as a live tree:
+the lead, its builders (each with its own helpers) and the scouts and reviewer it sends out. A
+working agent glows, brighter while it writes code (with the file it's on); the reviewer glows
+blue; a scout appears when it's sent and fades once it reports back. Each card says in a few words
+what that agent is doing. Click a builder to open its run. It's drawn from the same live event
+streams as the log, so it needs nothing new from the server.
+
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work

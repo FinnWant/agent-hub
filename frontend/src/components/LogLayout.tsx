@@ -6,10 +6,11 @@ export type LogPrefs = {
   head: number | null; // px the run's header may take above the log (wide screens); null = default
   zoom: number;        // text size of the log
   max: boolean;        // log expanded: the header folds to its top row (full screen on a phone)
+  view: "log" | "agents"; // the pane under the header: the log, or the live agent map
 };
 
 const KEY = "kiln.runLog";
-const DEFAULTS: LogPrefs = { head: null, zoom: 1, max: false };
+const DEFAULTS: LogPrefs = { head: null, zoom: 1, max: false, view: "log" };
 export const ZOOMS = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
 
 function load(): LogPrefs {
@@ -20,6 +21,7 @@ function load(): LogPrefs {
       zoom: ZOOMS.includes(p.zoom) ? p.zoom : 1,
       // Expanded is full screen on a phone: don't reopen every run that way.
       max: p.max === true && !window.matchMedia?.("(max-width: 900px)").matches,
+      view: p.view === "agents" ? "agents" : "log",
     };
   } catch {
     return DEFAULTS;
@@ -92,7 +94,12 @@ export function LogBar({ prefs, update, viewRef, headRef }: {
   const z = ZOOMS.indexOf(prefs.zoom);
   return (
     <div className="log-bar">
-      <span className="log-bar-label">Log</span>
+      <div className="log-tabs" role="tablist" aria-label="Under the run details">
+        <button type="button" role="tab" className="log-tab" aria-selected={prefs.view === "log"}
+          onClick={() => update({ view: "log" })}>Log</button>
+        <button type="button" role="tab" className="log-tab" aria-selected={prefs.view === "agents"}
+          onClick={() => update({ view: "agents" })} title="The lead, its builders and helpers, live">Agents</button>
+      </div>
       {prefs.max ? <span className="spacer" /> : (
         <div className="log-grip" role="separator" aria-orientation="horizontal" tabIndex={0}
           aria-label="Resize the log (arrow keys; double-click to reset)" title="Drag to resize · double-click to reset"
@@ -101,14 +108,16 @@ export function LogBar({ prefs, update, viewRef, headRef }: {
         </div>
       )}
       <div className="log-bar-tools">
+        {prefs.view === "log" && <>
         <button type="button" className="btn btn-ghost btn-xs" disabled={z <= 0} aria-label="Smaller text"
           title="Smaller text" onClick={() => update({ zoom: ZOOMS[z - 1] })}>A−</button>
         <button type="button" className="btn btn-ghost btn-xs mono log-zoom" title="Reset text size"
           disabled={prefs.zoom === 1} onClick={() => update({ zoom: 1 })}>{Math.round(prefs.zoom * 100)}%</button>
         <button type="button" className="btn btn-ghost btn-xs" disabled={z >= ZOOMS.length - 1} aria-label="Larger text"
           title="Larger text" onClick={() => update({ zoom: ZOOMS[z + 1] })}>A+</button>
+        </>}
         <button type="button" className="btn btn-ghost btn-xs" aria-pressed={prefs.max}
-          title={prefs.max ? "Show the run details again" : "Give the log the whole space"}
+          title={prefs.max ? "Show the run details again" : `Give the ${prefs.view === "log" ? "log" : "agent map"} the whole space`}
           onClick={() => update({ max: !prefs.max })}>
           <Icon name={prefs.max ? "collapse" : "expand"} size={14} /> {prefs.max ? "Details" : "Expand"}
         </button>
