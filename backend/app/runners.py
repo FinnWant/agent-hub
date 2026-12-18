@@ -59,6 +59,8 @@ class RunSpec:
     account: str = "1"   # the Claude account (accounts.py) the agent's requests go to
     team: bool = False   # a lead with helpers (team.py)
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
+    role: str = ""       # a mission's lead or builder (orchestrator.py); "" otherwise
+    workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
 
 
 @dataclass
@@ -122,6 +124,7 @@ def pidfile(run_id: str) -> str:
 # interactive, then the agent's argv. The first message comes in $AH_MSG.
 LAUNCH_SCRIPT = r"""d=$1; t=$2; inter=$3; shift 3
 mkdir -p "${d%/*}" && mkdir -m 700 "$d" || { echo "Couldn't create the run directory $d" >&2; exit 1; }
+if [ -n "$AH_CWD" ]; then cd -- "$AH_CWD" || { echo "No such directory: $AH_CWD" >&2; exit 1; }; fi
 : > "$d/out"; : > "$d/err"
 if [ -n "$inter" ]; then mkfifo -m 600 "$d/in" || exit 1; fi
 setsid -f bash -c '
@@ -228,6 +231,7 @@ class DetachedProcess:
         self.outcome = Outcome(extra=dict(extra or {}))
         self.stream: Any = None
         self._cancelled = False
+        self.keep_open: Any = None  # callable: True while the agent's input must stay open
 
     def state(self) -> dict[str, Any]:
         return {**self.outcome.extra, "offset": self.offset}
@@ -295,6 +299,8 @@ class DetachedProcess:
     async def _maybe_close(self) -> None:
         """Interactive agents read until their input closes: close it once they are idle and
         every message sent to them has been seen."""
+        if self.keep_open is not None and self.keep_open():
+            return  # a mission's lead waits for its builders (orchestrator.py)
         if self.runner.interactive and not self.outcome.extra.get("input_closed") \
                 and self.runner.should_close(self.outcome):
             self.outcome.extra["input_closed"] = True
@@ -386,6 +392,8 @@ class ExecRunner:
 
     async def start(self, spec: RunSpec) -> RunProcess:
         env = dict(self.env(spec))
+        if spec.workdir:
+            env["AH_CWD"] = spec.workdir
         if self.interactive:
             env["AH_MSG"] = self.first_message(spec)
         # The in-sandbox backstop allows for time the run spends waiting on its owner (owner.py).
@@ -577,9 +585,20 @@ class ClaudeCodeRunner(ExecRunner):
         argv += ["--plugin-dir", BASE_PLUGIN]
         prompt = SYSTEM_PROMPT.format(branch=spec.branch, preview_port=spec.preview_port)
         s = config.settings
-        if spec.team:
+        if spec.role == "builder":
+            from .orchestrator import builder_prompt
+
+            argv += ["--plugin-dir", TEAM_PLUGIN]
+            prompt = builder_prompt(spec)
+            if s.team_builder_model:
+                argv += ["--model", s.team_builder_model]
+        elif spec.team:
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt += lead_prompt(spec.start_sha)
+            if spec.role == "lead":
+                from .orchestrator import mission_prompt
+
+                prompt += mission_prompt()
             if s.team_lead_model:
                 argv += ["--model", s.team_lead_model]
             if s.team_lead_effort:
@@ -607,7 +626,8 @@ class ClaudeCodeRunner(ExecRunner):
         from .hooks import run_reply_dir
 
         return {"KILN_RUN_DIR": run_dir(spec.run_id), "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
-                "KILN_ASK_WAIT": str(config.settings.ask_wait)}
+                "KILN_ASK_WAIT": str(config.settings.ask_wait),
+                "KILN_TOOL_WAIT": str(config.settings.verify_timeout + 120)}
 
     def parse(self, stream_no: int, line: str, outcome: Outcome) -> list[dict[str, Any]]:
         if stream_no == 2 or not line.startswith("{"):

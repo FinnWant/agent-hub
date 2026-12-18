@@ -9,6 +9,9 @@ and under "Needs you", and pushed as a notification; the run's clock stops while
   budget    the run's estimated spend reached its budget: the gateway holds its API calls.
             Extend raises the budget and lets them through; Stop, or no answer within
             BUDGET_WAIT, stops the run.
+  plan      a mission's lead planned more than MISSION_PLAN_GATE tasks (orchestrator.py).
+            Approve lets it delegate them; Reject (with a reason, sent to the lead) drops them.
+            It doesn't expire: the lead waits.
   stuck     the loop breaker (loops.py) tripped a second time: the agent's calls are held.
             Continue (advice, if given, is sent to the agent) or Stop; no answer stops it.
 
@@ -37,7 +40,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-KINDS = ("approval", "question", "budget", "stuck")
+KINDS = ("approval", "question", "budget", "stuck", "plan")
 FILE_TOOLS = {"Edit": ("Edit", "MultiEdit", "NotebookEdit"), "Write": ("Write",)}
 MAX_RULES = 50
 
@@ -126,7 +129,7 @@ class Owner:
         if self.notify:
             sb = self.m.sandboxes.get(run.sandbox_id)
             what = {"approval": "wants to", "question": "asks", "budget": "is over its budget",
-                    "stuck": "seems stuck"}[kind]
+                    "stuck": "seems stuck", "plan": "wants a plan approved"}[kind]
             try:
                 self.notify({"kind": "run.needs_you", "title": f"{sb.name}: the agent {what}",
                              "body": row["title"][:160], "sandbox": run.sandbox_id, "run": run.id,
@@ -165,7 +168,7 @@ class Owner:
             raise ValueError(f"This request is already {row['state']}")
         options = json.loads(row["options"])
         kind = row["kind"]
-        if kind in ("approval", "budget", "stuck") and choice not in [o.lower() for o in options]:
+        if kind in ("approval", "budget", "stuck", "plan") and choice not in [o.lower() for o in options]:
             raise ValueError(f"Choose one of: {', '.join(options)}")
         if kind == "question" and not (text or "").strip() and not choice:
             raise ValueError("Write an answer")
@@ -239,6 +242,8 @@ class Owner:
                 await self.m.budget_decided(run_id, ans)
             elif kind == "stuck":
                 await self.m.stuck_decided(run_id, ans)
+            elif kind == "plan":
+                await self.m.orchestrator.plan_decided(run_id, ans)
         except Exception:  # noqa: BLE001  (the run may be ending)
             log.warning("couldn't deliver the answer to request %s", row["id"], exc_info=True)
 

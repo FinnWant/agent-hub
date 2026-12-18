@@ -3,7 +3,10 @@
 Before a Claude Code run starts, Kiln copies into the sandbox, owned by root (the agent can read
 but not change them):
 
-    /etc/claude-code/managed-settings.json   the hooks Kiln wants, for this run. Managed settings
+    /etc/claude-code/managed-settings.json   the hooks Kiln wants, for every run in the sandbox (a
+                                             mission runs several agents at once). Each hook finds
+                                             its own run from the agent's environment
+                                             ($KILN_RUN_DIR, $KILN_REPLY_DIR). Managed settings
                                              can't be overridden or disabled by user or project
                                              settings (code.claude.com/docs, settings/hooks).
     /usr/local/lib/kiln/kiln-hook            the one command every hook runs
@@ -77,6 +80,19 @@ q=$1; shift
 """
 
 
+# kiln <command> [args]: a mission agent's tools (orchestrator.py). Same channel again: the working
+# directory and the arguments, NUL-separated, go to Kiln as a "KilnTool" call; Kiln prints the
+# result (exit 2 with the reason on stderr if it can't).
+KILN_SCRIPT = r"""#!/bin/bash
+if [ -z "$KILN_RUN_DIR" ] || [ -z "$KILN_REPLY_DIR" ]; then
+  echo "kiln only works inside a Kiln agent run" >&2; exit 69
+fi
+[ $# -gt 0 ] || set -- help
+printf '%s\0' "$PWD" "$@" |
+  /usr/local/lib/kiln/kiln-hook "$KILN_RUN_DIR" "$KILN_REPLY_DIR" KilnTool "${KILN_TOOL_WAIT:-600}"
+"""
+
+
 @dataclass
 class HookReply:
     """What a waiting hook returns to Claude Code: exit code 0 with JSON on stdout (e.g. a
@@ -107,9 +123,10 @@ def run_reply_dir(run_id: str) -> str:
     return f"{REPLY_ROOT}/{run_id}"
 
 
-def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
-                     matchers: dict[str, str] | None = None) -> dict[str, Any]:
-    """hooks: event name -> seconds the hook waits for Kiln's reply (0: doesn't wait)."""
+def managed_settings(hooks: dict[str, int], matchers: dict[str, str] | None = None) -> dict[str, Any]:
+    """hooks: event name -> seconds the hook waits for Kiln's reply (0: doesn't wait). The command
+    takes its run from the agent's environment, so one file serves every agent in the sandbox;
+    a process Kiln didn't start (no $KILN_RUN_DIR) passes straight through."""
     out: dict[str, Any] = {}
     for event, wait in sorted(hooks.items()):
         if not EVENT.fullmatch(event):
@@ -117,7 +134,7 @@ def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
         wait = max(0, min(int(wait), 3600))
         entry: dict[str, Any] = {"hooks": [{
             "type": "command",
-            "command": f"{HOOK_COMMAND} {run_dir} {run_reply_dir(run_id)} {event} {wait}",
+            "command": f'{HOOK_COMMAND} "$KILN_RUN_DIR" "$KILN_REPLY_DIR" {event} {wait}',
             "timeout": wait + 15,
         }]}
         if matchers and event in matchers:
@@ -129,13 +146,14 @@ def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
 def provision_entries(run_dir: str, run_id: str, hooks: dict[str, int],
                       matchers: dict[str, str] | None = None) -> list[tuple[str, bytes | None, int]]:
     """The root-owned files and directories for one run (see Backend.put_tree)."""
-    settings = json.dumps(managed_settings(run_dir, run_id, hooks, matchers), indent=2).encode()
+    settings = json.dumps(managed_settings(hooks, matchers), indent=2).encode()
     return [
         ("etc/claude-code", None, 0o755),
         ("etc/claude-code/managed-settings.json", settings, 0o644),
         ("usr/local/lib/kiln", None, 0o755),
         ("usr/local/lib/kiln/kiln-hook", HOOK_SCRIPT.encode(), 0o755),
         ("usr/local/bin/kiln-ask", ASK_SCRIPT.encode(), 0o755),
+        ("usr/local/bin/kiln", KILN_SCRIPT.encode(), 0o755),
         ("var/lib/kiln", None, 0o755),
         ("var/lib/kiln/replies", None, 0o755),
         (run_reply_dir(run_id).lstrip("/"), None, 0o755),

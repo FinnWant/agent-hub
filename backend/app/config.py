@@ -159,6 +159,12 @@ class Settings:
     team_lead_effort: str = os.getenv("TEAM_LEAD_EFFORT", "")
     team_scout_model: str = os.getenv("TEAM_SCOUT_MODEL", "haiku")
     team_reviewer_model: str = os.getenv("TEAM_REVIEWER_MODEL", "sonnet")
+    # Missions (orchestrator.py): builders' model, how many at once, how many tasks a plan may have
+    # and from how many tasks the owner approves the plan first.
+    team_builder_model: str = os.getenv("TEAM_BUILDER_MODEL", "sonnet")
+    mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
+    mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
+    mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)
     # "gateway" (default): agents get a per-run key, the token stays in the Claude gateway.
     # "direct": the token itself goes into the sandbox (only if the gateway doesn't work for you).
     claude_token_mode: str = os.getenv("CLAUDE_TOKEN_MODE", "gateway")

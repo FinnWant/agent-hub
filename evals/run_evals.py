@@ -163,27 +163,30 @@ def wait_run(k: Kiln, rid: str, limit_s: float) -> dict:
 
 
 def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool, gates: bool = False,
-            team: bool = False) -> dict:
+            team: bool = False, mission: bool = False) -> dict:
     rec: dict = {"task": task["id"], "kind": task["kind"], "label": label, "started_at": time.time(),
-                 "gates": gates, "team": team}
+                 "gates": gates, "team": team, "mission": mission}
     sid = None
     try:
         sid = setup_sandbox(k, task, account, gates, team)
         run = k.call("POST", f"/sandboxes/{sid}/runs", {
             "prompt": task["prompt"], "fresh": True, "timeout_minutes": task.get("timeout_minutes", 30),
-            "max_turns": task.get("max_turns", 100)})
+            "max_turns": task.get("max_turns", 100), **({"mode": "mission"} if mission else {})})
         print(f"  run {run['id']} in sandbox {sid}", flush=True)
         # Owner waits (approvals, budgets) pause a run's clock, so allow some slack.
         run = wait_run(k, run["id"], task.get("timeout_minutes", 30) * 60 + 1800)
         rec.update({"run": run["id"], "state": run["state"], "error": run["error"], "checks": run["verify"],
                     "fix_rounds": run["verify_attempts"], "num_turns": run["num_turns"],
-                    "account": run.get("account"), "mission": run.get("mission_id"),
+                    "account": run.get("account"), "mission_id": run.get("mission_id"),
                     "roles_version": run.get("roles_version"),
                     "pinned": run.get("start_sha") == task["base_commit"],
                     "duration_s": round((run["finished_at"] or time.time()) - (run["started_at"] or time.time()), 1),
                     "cost_est": run["cost_est"], "usage": run["usage"],
                     "files": ((run.get("report") or {}).get("facts") or {}).get("files")})
         rec["findings"] = findings_of(k, sid, run["id"])
+        if mission:
+            rec.update(mission_of(k, run["id"]))
+            rec["cost_est"] = round((rec["cost_est"] or 0) + rec["builder_cost"], 4)  # the whole mission
         if run.get("branch") and run.get("commit_sha"):
             k.sh(sid, ["git", "checkout", "-q", run["branch"]], 60)
         rec["acceptance"] = run_command(k, sid, task["acceptance"])
@@ -211,6 +214,25 @@ def findings_of(k: Kiln, sid: str, run_id: str) -> dict[str, int]:
         if f.get("run_id") == run_id:
             out[f["kind"]] = out.get(f["kind"], 0) + 1
     return out
+
+
+def mission_of(k: Kiln, lead_id: str) -> dict:
+    """A mission's shape: its tasks by final state, its builder runs and what they cost."""
+    try:
+        view = k.call("GET", f"/runs/{lead_id}/mission")
+    except KilnError:
+        return {"tasks": {}, "builders": 0, "builder_cost": 0.0}
+    states: dict[str, int] = {}
+    cost, builders = 0.0, 0
+    for t in view.get("tasks", []):
+        states[t["state"]] = states.get(t["state"], 0) + 1
+        for rid in t.get("runs", []):
+            builders += 1
+            try:
+                cost += k.call("GET", f"/runs/{rid}").get("cost_est") or 0.0
+            except KilnError:
+                pass
+    return {"tasks": states, "builders": builders, "builder_cost": round(cost, 4)}
 
 
 def verified(rec: dict) -> bool:
@@ -325,7 +347,7 @@ def cmd_run(args) -> int:
     recs = []
     for i, task in enumerate(tasks, 1):
         print(f"[{i}/{len(tasks)}] {task['id']}", flush=True)
-        rec = attempt(k, task, args.label, args.account, args.keep, args.gates, args.team)
+        rec = attempt(k, task, args.label, args.account, args.keep, args.gates, args.team, args.mission)
         recs.append(rec)
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -372,6 +394,8 @@ def main(argv: list[str]) -> int:
                    help="turn on the quality gates (fast checks, coverage of changed lines)")
     r.add_argument("--team", action="store_true",
                    help="runs are a lead with helpers (scouts, a reviewer) instead of a single agent")
+    r.add_argument("--mission", action="store_true",
+                   help="runs are missions: a lead that plans tasks for builders in worktrees (Phase 3)")
     r.add_argument("--kind", action="append", help="only tasks of this kind (repeatable), e.g. multi-file")
     v = sub.add_parser("validate", help="check the tasks themselves, without an agent")
     v.add_argument("--task", action="append")

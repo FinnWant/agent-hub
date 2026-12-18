@@ -64,11 +64,13 @@ def tail(text: str, n: int = TAIL) -> str:
 
 
 async def run_check(manager: RunManager, run: Run) -> Check:
+    from .quality import in_root
+
     sb = manager.sandboxes.get(run.sandbox_id)
     t0 = time.monotonic()
     try:
         r = await asyncio.to_thread(manager.sandboxes.backend.exec, sb.container_id or "",
-                                    ["bash", "-c", run.verify_cmd or "true"], config.settings.verify_timeout)
+                                    ["bash", "-c", in_root(run, run.verify_cmd or "true")], config.settings.verify_timeout)
     except BackendError as e:
         return Check(False, None, f"Couldn't run the checks: {e}", False, time.monotonic() - t0)
     passed = r.exit_code == 0 and not r.timed_out
@@ -179,6 +181,12 @@ async def run_gate(manager: RunManager, run: Run, phase: str, attempt: int | Non
 
 async def check_before_stop(manager: RunManager, run: Run, call: HookCall) -> HookReply | None:
     """Stop hook: the agent wants to finish. A failing gate sends it back, a few times at most."""
+    if run.role:  # a mission's lead or builder (orchestrator.py)
+        verdict, why = manager.orchestrator.stop_verdict(run)
+        if verdict == "wait":
+            return None
+        if verdict == "block":
+            return HookReply(code=2, stderr=why)
     attempts = manager.verify_attempts.get(run.id, run.verify_attempts or 0)
     # A team's review (gate 2) takes rounds of its own: ask for it, then act on it.
     limit = config.settings.verify_max_repairs + (2 if run.team else 0)

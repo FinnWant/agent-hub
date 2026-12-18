@@ -45,6 +45,18 @@ python3 evals/run_evals.py compare evals/results/phase1-*.jsonl evals/results/ph
 Phase 2 is done when it verifies more multi-file tasks than Phase 1 at a cost per verified task
 you find acceptable.
 
+Missions (Phase 3) against teams, on the same tasks:
+
+```bash
+python3 evals/run_evals.py run --label phase3 --gates --mission --kind multi-file
+python3 evals/run_evals.py compare evals/results/phase2-*.jsonl evals/results/phase3-*.jsonl --kind multi-file
+```
+
+A mission's `cost_est` includes its builders (`builder_cost`); `tasks` counts its tasks by final
+state. Phase 3 is done when missions verify more of these tasks than teams, and error
+amplification (escaped defects of B ÷ escaped defects of A) is 1.0 or below. Both suites need tasks
+with parts that really are independent; only two of today's tasks span several files.
+
 ```bash
 python3 evals/run_evals.py summary evals/results/baseline-*.jsonl
 python3 evals/run_evals.py compare evals/results/baseline-A.jsonl evals/results/phase1-B.jsonl

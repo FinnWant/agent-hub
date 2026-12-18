@@ -113,15 +113,16 @@ def test_hook_outside_a_run_does_nothing(tmp_path, dirs):
 
 
 def test_managed_settings_shape():
-    s = managed_settings("/tmp/kiln-runs/abc", "abc", {"PreToolUse": 30, "PreCompact": 0}, {"PreToolUse": "Bash"})
+    s = managed_settings({"PreToolUse": 30, "PreCompact": 0}, {"PreToolUse": "Bash"})
     pre = s["hooks"]["PreToolUse"][0]
     assert pre["matcher"] == "Bash" and pre["hooks"][0]["type"] == "command"
-    assert pre["hooks"][0]["command"] == f"{hooks.HOOK_COMMAND} /tmp/kiln-runs/abc /var/lib/kiln/replies/abc PreToolUse 30"
+    # the run comes from the agent's environment: one file serves every agent in the sandbox
+    assert pre["hooks"][0]["command"] == f'{hooks.HOOK_COMMAND} "$KILN_RUN_DIR" "$KILN_REPLY_DIR" PreToolUse 30'
     assert pre["hooks"][0]["timeout"] == 45  # outlives the wait, so Kiln's "no decision" wins
     assert "matcher" not in s["hooks"]["PreCompact"][0]
     assert "allowManagedHooksOnly" not in s and "disableAllHooks" not in s  # repos' own hooks still run
     with pytest.raises(ValueError):
-        managed_settings("/d", "abc", {"Pre Tool; rm -rf /": 0})
+        managed_settings({"Pre Tool; rm -rf /": 0})
     modes = {p: m for p, _, m in provision_entries("/d", "abc", {})}
     assert modes["etc/claude-code/managed-settings.json"] == 0o644 and modes["usr/local/lib/kiln/kiln-hook"] == 0o755
 
@@ -166,8 +167,7 @@ def test_runs_install_hooks_and_answer_them(admin, svc, runs, backend, settings,
     def put_tree(container_id, entries):  # payloads appear once the run (and its id) exists
         real_put_tree(container_id, entries)
         if "etc/claude-code/managed-settings.json" in [p for p, _, _ in entries]:
-            settings_json = json.loads(dict((p, d) for p, d, _ in entries)["etc/claude-code/managed-settings.json"])
-            rid = settings_json["hooks"]["PreToolUse"][0]["hooks"][0]["command"].split()[1].rsplit("/", 1)[-1]
+            [rid] = [p.rsplit("/", 1)[-1] for p, _, _ in entries if p.startswith("var/lib/kiln/replies/")]
             rid_holder["rid"] = rid
             for hid, cmd in (("111-1", "rm -rf /workspace"), ("222-2", "ls")):
                 backend.files[(cid, f"{run_dir(rid)}/hook-{hid}.json")] = json.dumps(

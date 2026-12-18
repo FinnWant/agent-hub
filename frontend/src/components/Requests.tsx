@@ -38,6 +38,7 @@ const KIND_LABEL: Record<OwnerRequest["kind"], string> = {
   question: "Question",
   budget: "Budget",
   stuck: "Stuck",
+  plan: "Plan",
 };
 
 function minutesLeft(deadline: number | null): string | null {
@@ -125,6 +126,15 @@ export function RequestCard({ req, onDone, showSandbox = false }: {
             value={text} onChange={(e) => setText(e.target.value)} />
           <button className="btn btn-danger" disabled={busy} onClick={() => send({ choice: "stop" })}>Stop the run</button>
           <button className="btn btn-primary" disabled={busy} onClick={() => send({ choice: "continue", text })}>Continue</button>
+        </div>
+      )}
+
+      {pending && req.kind === "plan" && (
+        <div className="request-actions">
+          <input className="input" placeholder="Why, if you reject it (sent to the lead)" maxLength={4000}
+            value={text} onChange={(e) => setText(e.target.value)} />
+          <button className="btn btn-danger" disabled={busy} onClick={() => send({ choice: "reject", text })}>Reject</button>
+          <button className="btn btn-primary" disabled={busy} onClick={() => send({ choice: "approve", text })}>Approve</button>
         </div>
       )}
 

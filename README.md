@@ -343,8 +343,8 @@ individual usage", so Kiln keeps each account's use looking like one person's.
 
 A mission is one goal worked on by one or more agents, each owning tasks (`missions`, `agents`,
 `tasks` tables). It's the base for multi-agent work: today every run is a **one-agent
-mission** with a single `solo` agent and one task, and continuing a run adds an agent to the same
-mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
+mission** with a single `solo` agent and one task, unless you start a mission (below). Continuing
+a run adds an agent to the same mission. `GET /api/missions?sandbox_id=`, `GET
 /api/missions/{id}` (with its agents and tasks) and `GET /api/missions/{id}/events?after=<ts>`
 (its agents' logs merged in order, each event tagged with `agent_id` and `parent_id`).
 
@@ -374,11 +374,47 @@ rewrite its own rules. `kiln` (every run) holds skills, which load on demand: `e
 to ask the owner) and `acceptance-tests`. `kiln-team` (team runs) holds the cards and
 `delegate-brief`. Each run records the cards' `roles_version`, so evals can tell versions apart.
 
+### Missions: a lead with builders
+
+Choose **Mission** in the run composer (or `POST /api/sandboxes/{id}/runs` with `"mode": "mission"`)
+and the run's agent leads builders: separate Claude Code processes in the same sandbox, each in
+its own git worktree and branch. The lead is a team lead (helpers and gate 2 as above) that can
+also plan and delegate, using the `kiln` command Kiln installs in the sandbox:
+
+1. The lead settles the shared parts (interfaces, types, acceptance tests) and commits them.
+   Builders start from its last commit.
+2. `kiln plan plan.json` records the task graph. Each task has an objective, the files it `owns`
+   (path patterns), `contracts` and `acceptance_tests` (which its builder can't change),
+   `done_when`, `out_of_scope` and `depends_on`. Kiln checks the graph: unique ids, no two
+   unfinished tasks owning overlapping paths, known dependencies, no cycles, at most
+   `MISSION_MAX_TASKS` (12). A mission of more than `MISSION_PLAN_GATE` (3) tasks waits for your
+   approval under **Needs you**.
+3. `kiln delegate T1 T2` starts builders (`TEAM_BUILDER_MODEL`, default `sonnet`), at most
+   `MISSION_MAX_BUILDERS` (3) at once. A task starts only once the tasks it depends on are merged.
+   A builder works in `/workspace/.kiln/wt/<run>` on `agent/<run>`. Its edits outside the files
+   its task owns are denied. It asks the lead with `kiln ask` (this doesn't block: the answer
+   comes as a message) and must have its reviewer approve its work. Before it stops, it must file
+   a report (`kiln report`) whose list of changed files matches its diff. A builder that crashes
+   is started once more; after that, the lead decides.
+4. `kiln merge T1` is **gate 3**: it merges the builder's branch into the lead's (`--no-ff`, only
+   from a clean tree), then runs the checks. A conflict leaves nothing behind; failing checks undo
+   the merge. Either way the task can be retried from the lead's current branch (`kiln retry`).
+5. The lead keeps reading messages while builders work. Kiln tells it when each one finishes and
+   passes on their questions. It can't finish with tasks done but unmerged, and its final gate
+   includes a review of the merged result.
+
+The lead's answers (`kiln answer Q-1 ...`) and decisions (`kiln decide ...`) are kept as D-n in
+the mission log. Builders started later get the decisions in force in their brief. The run page
+of a mission's lead shows the task board, links to each builder's run, and the questions and
+decisions. Builders don't appear in the runs list. `GET /api/runs/{id}/mission` returns the same
+for the API. Only the lead's branch is pushed.
+
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
 is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`;
-`--gates` turns the quality gates on, `--team` makes runs a lead with helpers). See
+`--gates` turns the quality gates on, `--team` makes runs a lead with helpers, `--mission` makes
+them missions). See
 [evals/README.md](evals/README.md). `POST /api/sandboxes/{id}/clone` clones a sandbox's
 repository before its first run. The harness uses it to pin each task to a commit, and it's
 handy for browsing a repository's files before anything has run.

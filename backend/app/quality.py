@@ -146,14 +146,25 @@ def protected_match(patterns: list[str], path: str) -> str | None:
     return None
 
 
-def rel(path: str) -> str | None:
-    """A tool's file path relative to /workspace; None if it's outside."""
+def run_root(run: Run) -> str:
+    """Where the run works: /workspace, or a mission builder's worktree (orchestrator.py)."""
+    return getattr(run, "workdir", None) or WORKSPACE
+
+
+def in_root(run: Run, cmd: str) -> str:
+    """A shell command to run where the run works (commands run in /workspace by default)."""
+    wd = getattr(run, "workdir", None)
+    return f"cd {shlex.quote(wd)} && {{ {cmd}\n}}" if wd else cmd
+
+
+def rel(path: str, root: str = WORKSPACE) -> str | None:
+    """A tool's file path relative to `root` (/workspace); None if it's outside."""
     if not path:
         return None
-    full = posixpath.normpath(path if path.startswith("/") else posixpath.join(WORKSPACE, path))
-    if not full.startswith(WORKSPACE + "/"):
+    full = posixpath.normpath(path if path.startswith("/") else posixpath.join(root, path))
+    if not full.startswith(root + "/"):
         return None
-    return full[len(WORKSPACE) + 1:]
+    return full[len(root) + 1:]
 
 
 # ---------------------------------------------------------------------------
@@ -223,16 +234,16 @@ def ledger_lines(manager: RunManager, sandbox_id: str) -> list[str]:
 # Hooks: protected paths (PreToolUse) and fast checks (PostToolUse)
 # ---------------------------------------------------------------------------
 
-def _edited_path(call: HookCall) -> str | None:
+def _edited_path(call: HookCall, root: str = WORKSPACE) -> str | None:
     if call.payload.get("tool_name") not in EDIT_TOOLS:
         return None
     inp = call.payload.get("tool_input") or {}
-    return rel(str(inp.get("file_path") or inp.get("notebook_path") or ""))
+    return rel(str(inp.get("file_path") or inp.get("notebook_path") or ""), root)
 
 
 async def guard_protected(manager: RunManager, run: Run, call: HookCall) -> HookReply | None:
     q = Quality.load(run.quality)
-    path = _edited_path(call)
+    path = _edited_path(call, run_root(run))
     if not q.protected or path is None or (hit := protected_match(q.protected, path)) is None:
         return None
     record(manager, run, "protected_edit", path, f"{call.payload.get('tool_name')} on {path} (pattern {hit})")
@@ -248,15 +259,15 @@ async def fast_check(manager: RunManager, run: Run, call: HookCall) -> HookReply
     from .verify import tail
 
     q = Quality.load(run.quality)
-    path = _edited_path(call)
+    path = _edited_path(call, run_root(run))
     if not q.fast_cmd or path is None:
         return None
     cmd = q.fast_cmd.replace("{file}", shlex.quote(path))
     sb = manager.sandboxes.get(run.sandbox_id)
     t0 = time.monotonic()
     try:
-        r = await asyncio.to_thread(manager.sandboxes.backend.exec, sb.container_id or "", ["bash", "-c", cmd],
-                                    config.settings.fast_check_timeout)
+        r = await asyncio.to_thread(manager.sandboxes.backend.exec, sb.container_id or "",
+                                    ["bash", "-c", in_root(run, cmd)], config.settings.fast_check_timeout)
     except BackendError:
         return None  # a check that couldn't run says nothing about the edit
     if r.exit_code == 0 and not r.timed_out:
@@ -289,7 +300,8 @@ def quality_hooks() -> list:
 
 def _git(manager: RunManager, run: Run, args: list[str], timeout: int = 60):
     sb = manager.sandboxes.get(run.sandbox_id)
-    return manager.sandboxes.backend.exec(sb.container_id or "", [*GIT, *args], timeout, env=GIT_ENV)
+    return manager.sandboxes.backend.exec(sb.container_id or "", [*GIT, "-C", run_root(run), *args], timeout,
+                                         env=GIT_ENV)
 
 
 def changed_paths(manager: RunManager, run: Run) -> list[str]:
@@ -415,12 +427,13 @@ def coverage_of_run(manager: RunManager, run: Run) -> Coverage:
     q = Quality.load(run.quality)
     sb = manager.sandboxes.get(run.sandbox_id)
     backend = manager.sandboxes.backend
-    r = backend.exec(sb.container_id or "", ["bash", "-c", q.coverage_cmd], config.settings.verify_timeout)
+    r = backend.exec(sb.container_id or "", ["bash", "-c", in_root(run, q.coverage_cmd)],
+                     config.settings.verify_timeout)
     if r.exit_code != 0 or r.timed_out:
         return Coverage(False, None, 0, 0, {}, f"The coverage command (`{q.coverage_cmd}`) failed "
                                                f"(exit {r.exit_code}):\n{tail(r.output, 1500)}")
     try:
-        xml = backend.get_file(sb.container_id or "", posixpath.join(WORKSPACE, q.coverage_file), MAX_COVERAGE_XML)
+        xml = backend.get_file(sb.container_id or "", posixpath.join(run_root(run), q.coverage_file), MAX_COVERAGE_XML)
         report = parse_cobertura(xml)
     except (BackendError, ET.ParseError) as e:
         return Coverage(False, None, 0, 0, {}, f"The coverage command didn't leave a Cobertura report at "

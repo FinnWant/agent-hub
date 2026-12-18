@@ -192,6 +192,44 @@ git clean -q -fd
 echo OK
 """
 
+# Missions (orchestrator.py): a builder works in its own worktree under /workspace/.kiln/wt
+# (ignored by git), on its own branch, started from the lead's last commit.
+WORKTREE_SCRIPT = """set -e
+[ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+mkdir -p "${AH_DIR%/*}"
+git worktree prune
+git worktree add -q -b "$AH_BRANCH" "$AH_DIR" HEAD >/dev/null
+echo "OK $(git rev-parse HEAD)"
+"""
+
+# Gate 3: the builder's branch into the lead's, in /workspace, only from a clean tree. A conflict
+# leaves nothing behind.
+MERGE_SCRIPT = """set -e
+[ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+cur=$(git symbolic-ref --short -q HEAD || echo DETACHED)
+[ "$cur" = "$AH_LEAD" ] || { echo "ELSEWHERE $cur"; exit 0; }
+before=$(git rev-parse HEAD)
+if git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit -m "$AH_MSG" "$AH_BRANCH" >/dev/null 2>&1; then
+  echo "OK $before $(git rev-parse HEAD)"
+else
+  files=$(git diff --name-only --diff-filter=U || true)
+  git merge --abort 2>/dev/null || git reset -q --hard "$before"
+  echo CONFLICT
+  printf '%s\n' "$files" | head -n 50
+fi
+"""
+
+UNMERGE_SCRIPT = """set -e
+[ "$(git symbolic-ref --short -q HEAD)" = "$AH_LEAD" ] || { echo ELSEWHERE; exit 0; }
+git reset -q --hard "$AH_SHA"
+echo OK
+"""
+
+REMOVE_WORKTREE_SCRIPT = """git worktree remove --force "$AH_DIR" 2>/dev/null || rm -rf -- "$AH_DIR"
+git worktree prune
+echo OK
+"""
+
 STATS_SCRIPT = """git diff --shortstat "$AH_BASE...$AH_BRANCH" 2>/dev/null; echo; git diff --name-only "$AH_BASE...$AH_BRANCH" 2>/dev/null | head -n 200"""
 
 # Keeping the base branch up to date with the remote. The sandbox never talks to the remote
@@ -306,12 +344,16 @@ class GitWorkspace:
 
     # ---- in the sandbox ------------------------------------------------------
 
-    def _sh(self, sb: Sandbox, script: str, env: dict[str, str] | None = None, timeout: int = 300) -> str:
+    def _sh(self, sb: Sandbox, script: str, env: dict[str, str] | None = None, timeout: int = 300,
+            cwd: str | None = None) -> str:
         s = config.settings
         # Kiln's own commits (initial commit, saving the agent's work) always carry this
         # identity; the sandbox user has none for git to fall back on.
         ident = {"GIT_AUTHOR_NAME": s.git_author_name, "GIT_AUTHOR_EMAIL": s.git_author_email,
                  "GIT_COMMITTER_NAME": s.git_author_name, "GIT_COMMITTER_EMAIL": s.git_author_email}
+        if cwd:
+            script = 'cd -- "$AH_CWD"\n' + script
+            env = {**(env or {}), "AH_CWD": cwd}
         r = self.backend.exec(sb.container_id or "", ["bash", "-c", script], timeout, {**ident, **(env or {})})
         if r.exit_code != 0:
             raise WorkspaceError(r.output.strip()[-500:] or f"git step failed ({r.exit_code})")
@@ -472,7 +514,7 @@ class GitWorkspace:
     def finalize(self, sb: Sandbox, run: Run, log) -> Finalized:
         out = self._sh(sb, FINALIZE_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_BASE": run.base_branch or "",
                                              "AH_START": getattr(run, "start_sha", None) or "",
-                                             "AH_MSG": commit_message(run)})
+                                             "AH_MSG": commit_message(run)}, cwd=run.workdir or None)
         made, sha, count, new = out.splitlines()[-1].split()
         if made == "1":
             log(f"Committed the agent's changes as {sha[:10]}")
@@ -485,6 +527,50 @@ class GitWorkspace:
             return
         if self._sh(sb, RESTORE_SCRIPT, {"AH_PREV": prev}).splitlines()[-1] == "OK":
             log(f"/workspace is back on {prev}, as before the run")
+
+    # ---- missions (orchestrator.py) --------------------------------------------
+
+    def prepare_worktree(self, sb: Sandbox, lead: Run, run: Run, log) -> str:
+        """The builder `run`'s worktree (run.workdir) on its branch, from the lead's last commit.
+        Sets run.start_sha and run.start_mode; returns the base branch (the lead's)."""
+        if not BRANCH_RE.fullmatch(run.branch or "") or not run.workdir:
+            raise WorkspaceError("Bad builder branch or worktree")
+        last = self._sh(sb, WORKTREE_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_DIR": run.workdir}).splitlines()[-1]
+        if last == "DIRTY":
+            raise WorkspaceError("The lead has uncommitted changes; builders start from its last commit, so "
+                                 "commit them first")
+        run.start_sha, run.start_mode, run.prev_head = last.split()[1], "worktree", None
+        log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
+        return lead.branch or ""
+
+    def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
+        """("ok", previous head) | ("conflict", files) | ("dirty", "") | ("elsewhere", branch)."""
+        out = self._sh(sb, MERGE_SCRIPT, {"AH_LEAD": lead.branch or "", "AH_BRANCH": run.branch or "",
+                                          "AH_MSG": message}).splitlines()
+        i = next((n for n, line in enumerate(out) if line.split()[:1] and line.split()[0] in
+                  ("OK", "CONFLICT", "DIRTY", "ELSEWHERE")), None)
+        if i is None:
+            raise WorkspaceError("The merge said nothing")
+        word, *rest = out[i].split()
+        if word == "OK":
+            return "ok", rest[0]
+        if word == "CONFLICT":
+            return "conflict", [f for f in out[i + 1:] if f.strip()]
+        return word.lower(), " ".join(rest)
+
+    def is_clean(self, sb: Sandbox) -> bool:
+        return self._sh(sb, '[ -z "$(git status --porcelain)" ] && echo CLEAN || echo DIRTY',
+                        timeout=60).splitlines()[-1] == "CLEAN"
+
+    def unmerge(self, sb: Sandbox, lead: Run, sha: str) -> None:
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise WorkspaceError("Bad commit")
+        if self._sh(sb, UNMERGE_SCRIPT, {"AH_LEAD": lead.branch or "", "AH_SHA": sha}).splitlines()[-1] != "OK":
+            raise WorkspaceError("/workspace is no longer on the lead's branch")
+
+    def remove_worktree(self, sb: Sandbox, run: Run) -> None:
+        if run.workdir and run.workdir.startswith("/workspace/.kiln/wt/"):
+            self._sh(sb, REMOVE_WORKTREE_SCRIPT, {"AH_DIR": run.workdir})
 
     def head(self, sb: Sandbox) -> str | None:
         """The branch /workspace has checked out (None: detached or no repository)."""
@@ -626,6 +712,31 @@ class FakeWorkspace:
         if run.prev_head and run.prev_head != run.branch:
             self.head_branch = run.prev_head
             log(f"/workspace is back on {run.prev_head}, as before the run")
+
+    def prepare_worktree(self, sb: Sandbox, lead: Run, run: Run, log) -> str:
+        if self.fail_prepare:
+            raise WorkspaceError(self.fail_prepare)
+        run.start_sha, run.start_mode, run.prev_head = "e" * 40, "worktree", None
+        self.worktrees = getattr(self, "worktrees", set()) | {run.workdir}
+        log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
+        return lead.branch or ""
+
+    merge_result: tuple[str, str | list[str]] = ("ok", "d" * 40)
+
+    def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
+        self.merged = getattr(self, "merged", []) + [run.branch]
+        return self.merge_result
+
+    clean = True
+
+    def is_clean(self, sb: Sandbox) -> bool:
+        return self.clean
+
+    def unmerge(self, sb: Sandbox, lead: Run, sha: str) -> None:
+        self.unmerged = getattr(self, "unmerged", []) + [sha]
+
+    def remove_worktree(self, sb: Sandbox, run: Run) -> None:
+        self.worktrees = getattr(self, "worktrees", set()) - {run.workdir}
 
     def head(self, sb: Sandbox) -> str | None:
         return self.head_branch
