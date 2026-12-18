@@ -271,6 +271,7 @@ def system(_: Admin, svc: Svc) -> dict:
                            "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,
                            "builder": s.team_builder_model, "max_builders": s.mission_max_builders},
                   "run_timeout_default": s.run_timeout_default,
+            "mission_timeout_default": s.mission_timeout_default,
                   "run_timeout_max": s.run_timeout_max,
                   "run_max_turns_default": s.run_max_turns_default},
     }

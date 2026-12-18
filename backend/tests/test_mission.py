@@ -337,6 +337,49 @@ def test_the_lead_waits_for_builders_and_must_merge(runs, backend, mission):
     assert o.stop_verdict(lead) == ("gate", "")
 
 
+def test_builders_fit_in_the_missions_time(runs, backend, mission, monkeypatch):
+    lead, o = mission["lead"], runs.orchestrator
+    put_json(backend, mission["container"], "/tmp/p.json",
+             {"tasks": [task("T1", ["a/**"]), task("T2", ["b/**"])]})
+    assert kiln(runs, lead, "plan", "/tmp/p.json").code == 0
+    left = {"s": 20 * 60.0}
+    monkeypatch.setattr(runs, "time_left", lambda rid: left["s"] if rid == lead.id else None)
+    assert kiln(runs, lead, "delegate", "T1").code == 0
+    b = mission["launched"][-1]
+    assert b.timeout == 20 * 60 - orchestrator.WRAP_UP  # finishes, with time to merge it, before the lead stops
+    assert "Time left in this mission: 20 minutes." in kiln(runs, lead, "tasks").text
+    left["s"] = 15 * 60.0
+    r = kiln(runs, lead, "delegate", "T2")
+    assert r.code == 2 and "Only 15 minutes left" in r.stderr and "kiln cancel T2" in r.stderr
+    assert o.task(lead, "T2")["state"] == "planned"
+
+
+def test_the_lead_hears_when_time_is_running_out(runs, backend, mission, monkeypatch):
+    lead, b = delegated(runs, backend, mission, {"tasks": [task("T1", ["a/**"]), task("T2", ["b/**"])]})
+    o = runs.orchestrator
+    o._set(o.task(lead, "T1"), state="done")
+    monkeypatch.setattr(runs, "time_left", lambda rid: 9 * 60.0)
+    asyncio.run(o.watch_clock(lead))
+    (warning,) = mission["sent"][lead.id]
+    assert "About 9 minutes left" in warning and "Merge what's finished now: T1" in warning
+    assert "Don't start T2" in warning
+    monkeypatch.setattr(runs, "time_left", lambda rid: None)  # the run ended: nothing to watch
+    asyncio.run(o.watch_clock(lead))
+    assert len(mission["sent"][lead.id]) == 1
+
+
+def test_a_mission_gets_the_mission_time_limit(admin, runs):
+    sb = make_sandbox(admin)
+    r = start(admin, sb["id"], mode="mission")
+    assert r.status_code == 201, r.text
+    assert r.json()["timeout"] == config.settings.mission_timeout_default
+    assert config.settings.mission_timeout_default > config.settings.run_timeout_default
+    wait_final(admin, r.json()["id"])
+    r = start(admin, sb["id"], mode="mission", timeout_minutes=45)  # the owner's own limit wins
+    assert r.json()["timeout"] == 45 * 60
+    wait_final(admin, r.json()["id"])
+
+
 def test_a_lead_that_plans_nothing_must_say_why_once(runs, mission):
     lead, o = mission["lead"], runs.orchestrator
     verdict, why = o.stop_verdict(lead)

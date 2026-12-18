@@ -379,6 +379,7 @@ export interface SystemInfo {
     github_token: boolean;
     model: string | null;
     run_timeout_default: number;
+    mission_timeout_default?: number;
     run_timeout_max: number;
     run_max_turns_default: number;
   };

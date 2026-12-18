@@ -230,7 +230,10 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
     }
   };
 
-  const defMin = agent ? Math.round(agent.run_timeout_default / 60) : 30;
+  // A mission's lead waits for its builders and merges them, all on one clock: a longer default.
+  const defMin = mode === "mission" && !continuing
+    ? Math.round((agent?.mission_timeout_default ?? 7200) / 60)
+    : agent ? Math.round(agent.run_timeout_default / 60) : 30;
   const defTurns = agent?.run_max_turns_default ?? 50;
 
   return (
