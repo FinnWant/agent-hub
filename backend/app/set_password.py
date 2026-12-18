@@ -32,6 +32,30 @@ def set_key(text: str, key: str, value: str, only_if_empty: bool = False) -> str
     return text.rstrip("\n") + f"\n{key}={value}\n"
 
 
+def write_env(path: Path, text: str) -> None:
+    """Write .env with mode 600: atomically when the folder is writable, else in place.
+
+    The installer makes /opt/agent-hub root-owned while agenthub owns only .env, so agenthub
+    can't create a temporary file beside it; it can still rewrite .env itself.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except PermissionError:
+        fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(path, 0o600)
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.replace(path)
+
+
 def main() -> int:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_ENV if DEFAULT_ENV.exists() else Path(".env")
     if not path.exists():
@@ -48,11 +72,7 @@ def main() -> int:
     text = path.read_text(encoding="utf-8")
     text = set_key(text, "ADMIN_PASSWORD_HASH", hash_password(password))
     text = set_key(text, "SESSION_SECRET", secrets.token_hex(32), only_if_empty=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    tmp.replace(path)
+    write_env(path, text)
     print(f"Saved to {path}. Now run: sudo systemctl restart agent-hub")
     return 0
 
