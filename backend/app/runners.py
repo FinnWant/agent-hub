@@ -59,6 +59,9 @@ class RunSpec:
     account: str = "1"   # the Claude account (accounts.py) the agent's requests go to
     team: bool = False   # a lead with helpers (team.py)
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
+    role: str = ""       # a mission's lead or builder (orchestrator.py); "" otherwise
+    workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
+    brief: str = ""      # a builder's system prompt addition: its task (orchestrator.py)
 
 
 @dataclass
@@ -122,6 +125,7 @@ def pidfile(run_id: str) -> str:
 # interactive, then the agent's argv. The first message comes in $AH_MSG.
 LAUNCH_SCRIPT = r"""d=$1; t=$2; inter=$3; shift 3
 mkdir -p "${d%/*}" && mkdir -m 700 "$d" || { echo "Couldn't create the run directory $d" >&2; exit 1; }
+if [ -n "$AH_CWD" ]; then cd -- "$AH_CWD" || { echo "No such directory: $AH_CWD" >&2; exit 1; }; fi
 : > "$d/out"; : > "$d/err"
 if [ -n "$inter" ]; then mkfifo -m 600 "$d/in" || exit 1; fi
 setsid -f bash -c '
@@ -386,6 +390,8 @@ class ExecRunner:
 
     async def start(self, spec: RunSpec) -> RunProcess:
         env = dict(self.env(spec))
+        if spec.workdir:
+            env["AH_CWD"] = spec.workdir
         if self.interactive:
             env["AH_MSG"] = self.first_message(spec)
         # The in-sandbox backstop allows for time the run spends waiting on its owner (owner.py).
@@ -577,9 +583,20 @@ class ClaudeCodeRunner(ExecRunner):
         argv += ["--plugin-dir", BASE_PLUGIN]
         prompt = SYSTEM_PROMPT.format(branch=spec.branch, preview_port=spec.preview_port)
         s = config.settings
-        if spec.team:
+        if spec.role == "builder":
+            from .orchestrator import builder_prompt
+
+            argv += ["--plugin-dir", TEAM_PLUGIN]
+            prompt = builder_prompt(spec)
+            if s.team_builder_model:
+                argv += ["--model", s.team_builder_model]
+        elif spec.team:
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt += lead_prompt(spec.start_sha)
+            if spec.role == "lead":
+                from .orchestrator import MISSION_PROMPT
+
+                prompt += MISSION_PROMPT
             if s.team_lead_model:
                 argv += ["--model", s.team_lead_model]
             if s.team_lead_effort:

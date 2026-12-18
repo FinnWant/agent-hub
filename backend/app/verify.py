@@ -64,11 +64,13 @@ def tail(text: str, n: int = TAIL) -> str:
 
 
 async def run_check(manager: RunManager, run: Run) -> Check:
+    from .quality import in_root
+
     sb = manager.sandboxes.get(run.sandbox_id)
     t0 = time.monotonic()
     try:
         r = await asyncio.to_thread(manager.sandboxes.backend.exec, sb.container_id or "",
-                                    ["bash", "-c", run.verify_cmd or "true"], config.settings.verify_timeout)
+                                    ["bash", "-c", in_root(run, run.verify_cmd or "true")], config.settings.verify_timeout)
     except BackendError as e:
         return Check(False, None, f"Couldn't run the checks: {e}", False, time.monotonic() - t0)
     passed = r.exit_code == 0 and not r.timed_out

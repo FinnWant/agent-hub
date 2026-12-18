@@ -394,7 +394,7 @@ class RunManager:
         from .runners import kill_argv
 
         resumable: list[tuple[Run, dict[str, Any]]] = []
-        for run in self.db.list_runs(states=ACTIVE_RUN_STATES, limit=1000):
+        for run in self.db.list_runs(states=ACTIVE_RUN_STATES, limit=1000, builders=True):
             sb = self.db.get_sandbox(run.sandbox_id)
             alive = bool(sb and sb.container_id and sb.state == "running")
             if alive and (state := self._resumable(run, sb)) is not None:
@@ -444,6 +444,26 @@ class RunManager:
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
                        hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))},
                        team=bool(run.team), start_sha=run.start_sha or "")
+
+    def _share_hooks(self, run: Run, spec: RunSpec) -> None:
+        """A sandbox has one hook settings file for all its agents (hooks.py), so a run that
+        starts while others go installs the hooks they need too. Each agent's hooks reach only its
+        own run, and Kiln answers at once any that no handler of that run wants."""
+        others = [r for r in self.db.list_runs(sandbox_id=run.sandbox_id, states=("running",), limit=20,
+                                               builders=True)
+                  if r.id != run.id and r.runner == run.runner]
+        if not others:
+            return
+        sb = self.sandboxes.get(run.sandbox_id)
+        matchers: dict[str, set[str | None]] = {e: {m} for e, m in spec.hook_matchers.items()}
+        for e in spec.hooks:
+            matchers.setdefault(e, {None})
+        for other in others:
+            o = self._spec(other, sb)
+            for e, wait in o.hooks.items():
+                spec.hooks[e] = max(spec.hooks.get(e, 0), wait)
+                matchers.setdefault(e, set()).add(o.hook_matchers.get(e))
+        spec.hook_matchers = {e: m for e, ms in matchers.items() if (m := merge_matchers(ms))}
 
     async def _ledger(self, sb, run: Run) -> None:
         if run.runner == "claude-code":
@@ -692,7 +712,8 @@ class RunManager:
                             break  # decided: e.g. a protected file's edit isn't put to the owner
                 except Exception:  # noqa: BLE001  (one handler never breaks the run)
                     log.exception("hook handler for %s failed in run %s", call.event, run.id)
-            if waits and hasattr(proc, "reply_hook"):
+            # With no handler of this run (another agent's hook, shared settings), answer at once.
+            if (waits or not handlers) and hasattr(proc, "reply_hook"):
                 blocking = [r for r in replies if r.code == 2]
                 denied = [r for r in replies if (r.stdout or {}).get("hookSpecificOutput", {})
                           .get("permissionDecision") == "deny"]
@@ -742,6 +763,7 @@ class RunManager:
                     first = (on.prompt.strip().splitlines() or [""])[0][:300]
                     spec.prompt = (f"[Kiln] This branch already has the work of an earlier run in this sandbox "
                                    f"(it was asked: \"{first}\"); see the git log. Build on it.\n\n{spec.prompt}")
+                self._share_hooks(run, spec)
                 proc = await runner.start(spec)
                 if parent:
                     resumed = getattr(proc, "outcome", None) and proc.outcome.extra.get("resumed")

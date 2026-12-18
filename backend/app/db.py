@@ -162,6 +162,21 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS tasks_mission ON tasks(mission_id);
 
+-- A mission's messages (orchestrator.py): builders' questions to the lead (Q-n), the lead's
+-- answers and decisions (D-n, in force for every builder), notes, and Kiln's own events.
+CREATE TABLE IF NOT EXISTS mission_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_run_id  TEXT NOT NULL,
+    kind         TEXT NOT NULL,          -- question | answer | decision | note | message | event
+    n            INTEGER,                -- Q-n / D-n
+    task         TEXT,                   -- the task it's about (a question's asker)
+    author       TEXT NOT NULL,          -- lead | a task id | kiln | owner
+    text         TEXT NOT NULL,
+    ref          INTEGER,                -- an answer's question number
+    created_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mission_log_lead ON mission_log(lead_run_id, id);
+
 -- Problems a quality gate or hook caught (quality.py), counted by kind; the same (kind, key) in
 -- two runs of a sandbox is a recurring problem.
 CREATE TABLE IF NOT EXISTS findings (
@@ -222,6 +237,11 @@ MIGRATIONS = [
     ("sandboxes", "team", "INTEGER NOT NULL DEFAULT 0"),  # runs are a lead with helpers (team.py)
     ("runs", "team", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "roles_version", "TEXT"),           # team.ROLES_VERSION of the cards and skills it had
+    ("runs", "role", "TEXT"),                    # lead | builder (a mission, orchestrator.py); NULL: a single agent
+    ("runs", "lead_run_id", "TEXT"),             # a builder's lead run
+    ("runs", "task_id", "TEXT"),                 # a builder's task
+    ("runs", "workdir", "TEXT"),                 # where it works if not /workspace (a builder's worktree)
+    ("runs", "owns", "TEXT"),                    # JSON path patterns a builder may edit
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -308,6 +328,11 @@ class Run:
     quality: str | None = None
     team: bool = False
     roles_version: str | None = None
+    role: str | None = None
+    lead_run_id: str | None = None
+    task_id: str | None = None
+    workdir: str | None = None
+    owns: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
@@ -389,8 +414,12 @@ class Database:
         return Run(**dict(row)) if row else None
 
     def list_runs(self, sandbox_id: str | None = None, states: tuple[str, ...] | None = None,
-                  limit: int = 50) -> list[Run]:
+                  limit: int = 50, builders: bool = False) -> list[Run]:
+        """Runs, newest first. A mission's builders (orchestrator.py) only with `builders`: they
+        belong to their lead's run, and "the sandbox's run" is never one of them."""
         q, args = "SELECT * FROM runs WHERE 1=1", []
+        if not builders:
+            q += " AND lead_run_id IS NULL"
         if sandbox_id:
             q += " AND sandbox_id = ?"
             args.append(sandbox_id)
@@ -420,6 +449,12 @@ class Database:
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def builder_runs(self, lead_run_id: str) -> list[Run]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE lead_run_id = ? ORDER BY created_at",
+                                      (lead_run_id,)).fetchall()
+        return [Run(**dict(r)) for r in rows]
 
     def runs_started_since(self, ts: float) -> list[Run]:
         with self._lock:
@@ -456,6 +491,35 @@ class Database:
             args.append(v)
         with self._lock:
             return [dict(r) for r in self._conn.execute(f"{q} ORDER BY {order} LIMIT ?", (*args, limit))]
+
+    def delete_row(self, table: str, row_id: str) -> None:
+        assert table == "tasks"
+        with self._lock:
+            self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
+
+    def add_mission_log(self, lead_run_id: str, kind: str, author: str, text: str, task: str | None = None,
+                        numbered: bool = False, ref: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            n = None
+            if numbered:
+                row = self._conn.execute("SELECT MAX(n) FROM mission_log WHERE lead_run_id = ? AND kind = ?",
+                                         (lead_run_id, kind)).fetchone()
+                n = (row[0] or 0) + 1
+            now = time.time()
+            cur = self._conn.execute(
+                "INSERT INTO mission_log (lead_run_id, kind, n, task, author, text, ref, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (lead_run_id, kind, n, task, author, text, ref, now))
+        return {"id": cur.lastrowid, "lead_run_id": lead_run_id, "kind": kind, "n": n, "task": task,
+                "author": author, "text": text, "ref": ref, "created_at": now}
+
+    def mission_log(self, lead_run_id: str, kind: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+        q, args = "SELECT * FROM mission_log WHERE lead_run_id = ?", [lead_run_id]
+        if kind:
+            q += " AND kind = ?"
+            args.append(kind)
+        with self._lock:
+            rows = self._conn.execute(f"{q} ORDER BY id LIMIT ?", (*args, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     # ---- owner requests ------------------------------------------------------
 

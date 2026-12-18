@@ -249,7 +249,7 @@ def verdict_of(text: str) -> str | None:
 
 FINGERPRINT = r"""
 set -e
-cd /workspace
+cd "$2"
 G="/usr/bin/git -c core.fsmonitor=false -c core.untrackedCache=false -c core.attributesFile=/dev/null"
 {
   $G diff --no-ext-diff --no-textconv --binary "$0" -- . ":(exclude)$1"
@@ -262,13 +262,14 @@ G="/usr/bin/git -c core.fsmonitor=false -c core.untrackedCache=false -c core.att
 
 def fingerprint(manager: RunManager, run: Run) -> str | None:
     """The work as it is now (changes since the run started, untracked files included)."""
-    from .quality import GIT_ENV, Quality
+    from .quality import GIT_ENV, Quality, run_root
 
     if not run.start_sha:
         return None
     sb = manager.sandboxes.get(run.sandbox_id)
     cov = Quality.load(run.quality).coverage_file or "coverage.xml"
-    r = manager.sandboxes.backend.exec(sb.container_id or "", ["bash", "-c", FINGERPRINT, run.start_sha, cov], 120,
+    r = manager.sandboxes.backend.exec(sb.container_id or "", ["bash", "-c", FINGERPRINT, run.start_sha, cov,
+                                                             run_root(run)], 120,
                                        env=GIT_ENV)
     out = r.output.strip().splitlines()[-1:] if r.exit_code == 0 else []
     return out[0] if out and re.fullmatch(r"[0-9a-f]{64}", out[0]) else None

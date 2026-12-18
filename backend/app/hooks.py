@@ -3,7 +3,10 @@
 Before a Claude Code run starts, Kiln copies into the sandbox, owned by root (the agent can read
 but not change them):
 
-    /etc/claude-code/managed-settings.json   the hooks Kiln wants, for this run. Managed settings
+    /etc/claude-code/managed-settings.json   the hooks Kiln wants, for every run in the sandbox (a
+                                             mission runs several agents at once). Each hook finds
+                                             its own run from the agent's environment
+                                             ($KILN_RUN_DIR, $KILN_REPLY_DIR). Managed settings
                                              can't be overridden or disabled by user or project
                                              settings (code.claude.com/docs, settings/hooks).
     /usr/local/lib/kiln/kiln-hook            the one command every hook runs
@@ -107,9 +110,10 @@ def run_reply_dir(run_id: str) -> str:
     return f"{REPLY_ROOT}/{run_id}"
 
 
-def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
-                     matchers: dict[str, str] | None = None) -> dict[str, Any]:
-    """hooks: event name -> seconds the hook waits for Kiln's reply (0: doesn't wait)."""
+def managed_settings(hooks: dict[str, int], matchers: dict[str, str] | None = None) -> dict[str, Any]:
+    """hooks: event name -> seconds the hook waits for Kiln's reply (0: doesn't wait). The command
+    takes its run from the agent's environment, so one file serves every agent in the sandbox;
+    a process Kiln didn't start (no $KILN_RUN_DIR) passes straight through."""
     out: dict[str, Any] = {}
     for event, wait in sorted(hooks.items()):
         if not EVENT.fullmatch(event):
@@ -117,7 +121,7 @@ def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
         wait = max(0, min(int(wait), 3600))
         entry: dict[str, Any] = {"hooks": [{
             "type": "command",
-            "command": f"{HOOK_COMMAND} {run_dir} {run_reply_dir(run_id)} {event} {wait}",
+            "command": f'{HOOK_COMMAND} "$KILN_RUN_DIR" "$KILN_REPLY_DIR" {event} {wait}',
             "timeout": wait + 15,
         }]}
         if matchers and event in matchers:
@@ -129,7 +133,7 @@ def managed_settings(run_dir: str, run_id: str, hooks: dict[str, int],
 def provision_entries(run_dir: str, run_id: str, hooks: dict[str, int],
                       matchers: dict[str, str] | None = None) -> list[tuple[str, bytes | None, int]]:
     """The root-owned files and directories for one run (see Backend.put_tree)."""
-    settings = json.dumps(managed_settings(run_dir, run_id, hooks, matchers), indent=2).encode()
+    settings = json.dumps(managed_settings(hooks, matchers), indent=2).encode()
     return [
         ("etc/claude-code", None, 0o755),
         ("etc/claude-code/managed-settings.json", settings, 0o644),
