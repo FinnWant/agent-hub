@@ -80,10 +80,16 @@ class ToolError(Exception):
 MISSION_PROMPT = """
 
 ## You lead a mission
-For work that splits into independent parts, plan tasks and delegate them to builders: separate
-agents, each in its own git worktree and branch, each editing only the files its task owns. Kiln
-merges a builder's work into your branch when you ask, once the checks pass on the result (gate 3).
-Small or tightly coupled work: do it yourself, as in a single run.
+The owner chose a mission, so by default you split the work into tasks for builders: separate
+agents, each in its own git worktree and branch, each editing only the files its task owns. You
+plan, settle the shared parts, answer builders and merge; the builders write the code. Kiln merges
+a builder's work into your branch when you ask, once the checks pass on the result (gate 3).
+
+A request with two or more parts that can live in separate files (a backend and its frontend, a
+feature and its CLI, a service and its test suite) gets 2-3 builders. Do the work yourself only
+when it's genuinely small (a change to a few files) or can't be split without two builders editing
+the same files. Decide after a short look around (send scouts rather than reading widely). If you
+do it yourself, first run `kiln note "Doing this myself: <one sentence on why>"`: the owner sees it.
 
 1. Explore, then settle the shared parts first: interfaces, types, schemas, and the acceptance tests
    each task must pass. Commit them (`git add -A && git commit -m "..."`): builders start from your
@@ -814,6 +820,12 @@ class Orchestrator:
         if self.active_builders(run) or self.plan_pending(run):
             return "wait", ""
         tasks = self.tasks(run)
+        if not tasks and not self._said_why(run) and nags < 1:
+            self._nags[run.id] = nags + 1
+            return "block", ("This is a mission and you planned no tasks for builders. If the work splits into "
+                             "parts with separate files, plan and delegate them now. If it's really too small or "
+                             "too tightly coupled, run `kiln note \"Doing this myself: <why>\"` so the owner "
+                             "knows, then finish.")
         done = [t["key"] for t in tasks if t["state"] == "done"]
         planned = [t["key"] for t in tasks if t["state"] in ("planned", "proposed")]
         if (done or planned) and nags < NAGS:
@@ -826,6 +838,10 @@ class Orchestrator:
             return "block", ("Your mission has tasks " + "; ".join(parts) + ". Finish them or `kiln cancel` "
                              "them before you finish.")
         return "gate", ""
+
+    def _said_why(self, lead: Run) -> bool:
+        """The lead left a note (why it did the work itself, usually)."""
+        return any(e["kind"] == "note" and e["author"] == "lead" for e in self.db.mission_log(lead.id))
 
     # ---- builders ending ------------------------------------------------------------------
 

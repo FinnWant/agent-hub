@@ -762,6 +762,7 @@ function MissionPanel({ run, active, events, onOpen }: {
   }, [run.id, active, missionEvents]);
   if (!mission) return null;
   const talk = mission.log.filter((l) => l.kind === "question" || l.kind === "answer" || l.kind === "decision");
+  const why = [...mission.log].reverse().find((l) => l.kind === "note" && l.author === "lead");
   const merged = mission.tasks.filter((t) => t.state === "merged").length;
   const building = mission.tasks.filter((t) => t.state === "running").length;
   return (
@@ -774,6 +775,7 @@ function MissionPanel({ run, active, events, onOpen }: {
         </span>
         {mission.plan_request && <span className="badge badge-creating">plan awaits your approval</span>}
       </div>
+      {mission.tasks.length === 0 && why && <p className="mission-why">{why.text}</p>}
       {mission.tasks.length > 0 && (
         <ul className="mission-tasks">
           {mission.tasks.map((t) => (

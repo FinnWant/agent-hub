@@ -169,6 +169,7 @@ export function AgentMap({ run, events, active, system, onOpen }: {
   const leadQuiet = ownSince == null || now - ownSince > QUIET_S * 1000;
   const builders = (mission?.tasks ?? []).filter((t) => t.builder);
   const anyBuilding = builders.some((t) => t.builder!.state === "running" || t.builder!.state === "queued");
+  const leadNote = [...(mission?.log ?? [])].reverse().find((l) => l.kind === "note" && l.author === "lead");
   const waitingTasks = (mission?.tasks ?? []).filter((t) => !t.builder && (t.state === "planned" || t.state === "proposed")).length;
 
   let leadStatus: Status = active ? "working" : run.state === "succeeded" ? "done" : "failed";
@@ -230,6 +231,9 @@ export function AgentMap({ run, events, active, system, onOpen }: {
             {mission ? `${mission.tasks.length} task${mission.tasks.length === 1 ? "" : "s"}` : "Loading the mission…"}
             {waitingTasks > 0 && ` · ${waitingTasks} waiting for a builder`}
           </span>
+        )}
+        {isMission && mission?.tasks.length === 0 && leadNote && (
+          <span className="amap-why">No builders: {leadNote.text.replace(/^Doing this myself:\s*/i, "")}</span>
         )}
         {lead.sent > 0 && <span>{lead.sent} helper{lead.sent === 1 ? "" : "s"} sent by the {leadLabel.toLowerCase()}</span>}
         {solo && <span>A single agent. Start a Mission, or turn on Lead with helpers in Settings, to see a team here.</span>}

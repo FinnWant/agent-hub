@@ -337,6 +337,25 @@ def test_the_lead_waits_for_builders_and_must_merge(runs, backend, mission):
     assert o.stop_verdict(lead) == ("gate", "")
 
 
+def test_a_lead_that_plans_nothing_must_say_why_once(runs, mission):
+    lead, o = mission["lead"], runs.orchestrator
+    verdict, why = o.stop_verdict(lead)
+    assert verdict == "block" and "planned no tasks" in why and "kiln note" in why
+    assert o.stop_verdict(lead) == ("gate", "")  # asked once; then the usual gate
+    o._nags.clear()
+    assert kiln(runs, lead, "note", "Doing this myself: one small file").code == 0
+    assert o.stop_verdict(lead) == ("gate", "")
+
+
+def test_a_mission_lead_is_told_builders_write_the_code():
+    from app.team import lead_prompt
+
+    assert "You write the code yourself" in lead_prompt("abc")
+    mission = lead_prompt("abc", mission=True)
+    assert "You write the code yourself" not in mission and "builders (below) write the code" in mission
+    assert "by default you split the work" in orchestrator.mission_prompt()
+
+
 def test_a_crashed_builder_is_retried_once_then_reported(runs, backend, workspace, mission):
     lead, b = delegated(runs, backend, mission)
     o = runs.orchestrator

@@ -3422,6 +3422,16 @@ button.anode:focus-visible {
   color: var(--text-tertiary);
 }
 
+.amap-why {
+  color: var(--text-secondary);
+}
+
+.mission-why {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
 .amap-legend {
   display: flex;
   align-items: center;

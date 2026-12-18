@@ -603,7 +603,7 @@ class ClaudeCodeRunner(ExecRunner):
                 argv += ["--model", s.team_builder_model]
         elif spec.team:
             argv += ["--plugin-dir", TEAM_PLUGIN]
-            prompt += lead_prompt(spec.start_sha)
+            prompt += lead_prompt(spec.start_sha, mission=spec.role == "lead")
             if spec.role == "lead":
                 from .orchestrator import mission_prompt
 
