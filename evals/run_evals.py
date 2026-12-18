@@ -113,7 +113,7 @@ DEFAULT_GATES = {
 }
 
 
-def setup_sandbox(k: Kiln, task: dict, account: str | None, gates: bool = False) -> str:
+def setup_sandbox(k: Kiln, task: dict, account: str | None, gates: bool = False, team: bool = False) -> str:
     """A fresh sandbox with the repository cloned and a local branch pinned to base_commit, so
     every attempt starts from the same code however the repository moves on."""
     name = f"eval-{task['id']}"[:40]
@@ -132,6 +132,8 @@ def setup_sandbox(k: Kiln, task: dict, account: str | None, gates: bool = False)
         settings["account"] = account
     if gates:
         settings["quality"] = task.get("gates", DEFAULT_GATES.get(task["template"], {}))
+    if team:
+        settings["team"] = True
     k.call("PATCH", f"/sandboxes/{sid}", settings)
     return sid
 
@@ -160,12 +162,13 @@ def wait_run(k: Kiln, rid: str, limit_s: float) -> dict:
         time.sleep(10)
 
 
-def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool, gates: bool = False) -> dict:
+def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool, gates: bool = False,
+            team: bool = False) -> dict:
     rec: dict = {"task": task["id"], "kind": task["kind"], "label": label, "started_at": time.time(),
-                 "gates": gates}
+                 "gates": gates, "team": team}
     sid = None
     try:
-        sid = setup_sandbox(k, task, account, gates)
+        sid = setup_sandbox(k, task, account, gates, team)
         run = k.call("POST", f"/sandboxes/{sid}/runs", {
             "prompt": task["prompt"], "fresh": True, "timeout_minutes": task.get("timeout_minutes", 30),
             "max_turns": task.get("max_turns", 100)})
@@ -175,6 +178,7 @@ def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool, ga
         rec.update({"run": run["id"], "state": run["state"], "error": run["error"], "checks": run["verify"],
                     "fix_rounds": run["verify_attempts"], "num_turns": run["num_turns"],
                     "account": run.get("account"), "mission": run.get("mission_id"),
+                    "roles_version": run.get("roles_version"),
                     "pinned": run.get("start_sha") == task["base_commit"],
                     "duration_s": round((run["finished_at"] or time.time()) - (run["started_at"] or time.time()), 1),
                     "cost_est": run["cost_est"], "usage": run["usage"],
@@ -227,6 +231,10 @@ def load_results(paths: list[str]) -> list[dict]:
         for p in sorted(glob.glob(pattern)) or [pattern]:
             recs += [json.loads(line) for line in Path(p).read_text().splitlines() if line.strip()]
     return recs
+
+
+def of_kind(recs: list[dict], kinds: list[str] | None) -> list[dict]:
+    return [r for r in recs if not kinds or r.get("kind") in kinds]
 
 
 def metrics(recs: list[dict]) -> dict:
@@ -310,14 +318,14 @@ def connect() -> Kiln:
 
 
 def cmd_run(args) -> int:
-    tasks = load_tasks(args.task)
+    tasks = [t for t in load_tasks(args.task) if not args.kind or t["kind"] in args.kind]
     k = connect()
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"{args.label}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     recs = []
     for i, task in enumerate(tasks, 1):
         print(f"[{i}/{len(tasks)}] {task['id']}", flush=True)
-        rec = attempt(k, task, args.label, args.account, args.keep, args.gates)
+        rec = attempt(k, task, args.label, args.account, args.keep, args.gates, args.team)
         recs.append(rec)
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -362,13 +370,18 @@ def main(argv: list[str]) -> int:
     r.add_argument("--keep", action="store_true", help="keep the sandboxes for inspection")
     r.add_argument("--gates", action="store_true",
                    help="turn on the quality gates (fast checks, coverage of changed lines)")
+    r.add_argument("--team", action="store_true",
+                   help="runs are a lead with helpers (scouts, a reviewer) instead of a single agent")
+    r.add_argument("--kind", action="append", help="only tasks of this kind (repeatable), e.g. multi-file")
     v = sub.add_parser("validate", help="check the tasks themselves, without an agent")
     v.add_argument("--task", action="append")
     s = sub.add_parser("summary", help="summarise results files")
     s.add_argument("files", nargs="+")
+    s.add_argument("--kind", action="append", help="only tasks of this kind, e.g. multi-file")
     c = sub.add_parser("compare", help="compare two results files (A: before, B: after)")
     c.add_argument("a")
     c.add_argument("b")
+    c.add_argument("--kind", action="append", help="only tasks of this kind, e.g. multi-file")
     sub.add_parser("list", help="list the tasks")
     args = p.parse_args(argv)
     if args.cmd == "run":
@@ -376,10 +389,10 @@ def main(argv: list[str]) -> int:
     if args.cmd == "validate":
         return cmd_validate(args)
     if args.cmd == "summary":
-        print_summary(load_results(args.files))
+        print_summary(of_kind(load_results(args.files), args.kind))
         return 0
     if args.cmd == "compare":
-        compare(load_results([args.a]), load_results([args.b]))
+        compare(of_kind(load_results([args.a]), args.kind), of_kind(load_results([args.b]), args.kind))
         return 0
     for t in load_tasks():
         print(f"{t['id']:<32} {t['kind']:<12} {t.get('title', '')}")

@@ -33,6 +33,7 @@ MAX_TOOL_RESULT = 4_000   # characters of a tool result shown in the log
 MAX_MESSAGE = 4_000       # characters in one message sent to a running agent
 RUN_ROOT = "/tmp/kiln-runs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+AGENT_TOOLS = ("Agent", "Task")  # Claude Code's subagent tool (Task in older releases); see team.py
 RECONNECTS = 5            # follower restarts in a row without new output before giving up
 
 
@@ -56,6 +57,8 @@ class RunSpec:
     resume_session: str | None = None
     fallback_prompt: str | None = None
     account: str = "1"   # the Claude account (accounts.py) the agent's requests go to
+    team: bool = False   # a lead with helpers (team.py)
+    start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
 
 
 @dataclass
@@ -425,9 +428,8 @@ SYSTEM_PROMPT = (
     "and the owner reviews the diff. Nobody will answer questions during the run, so make reasonable "
     "decisions, and keep changes focused on the request. "
     "The owner may send you messages while you work; take them into account when they arrive. "
-    "If a decision really needs the owner, ask with the shell command "
-    "`kiln-ask \"question\" \"option A\" \"option B\"` (options are optional): it waits briefly for an "
-    "answer and otherwise tells you to carry on; a later answer arrives as a message. Ask rarely. "
+    "If a decision really needs the owner, ask with the shell command `kiln-ask` (rarely; the "
+    "kiln:escalate skill says when and how). "
     "Keep notes in /workspace/.kiln/LEDGER.md (never committed): read it first, since it holds the plan, "
     "decisions and history of earlier runs, and keep its Plan, Decisions and assumptions, Done and Not done "
     "sections current as you work, so they survive context compaction and the next run. Don't edit the "
@@ -500,8 +502,10 @@ class ClaudeCodeRunner(ExecRunner):
         """Install this run's hooks (always, so a previous run's hooks never linger)."""
         from .hooks import provision_entries
 
+        from .team import plugin_entries
+
         entries = provision_entries(run_dir(spec.run_id), spec.run_id, spec.hooks, spec.hook_matchers)
-        await asyncio.to_thread(self.backend.put_tree, spec.container_id, entries)
+        await asyncio.to_thread(self.backend.put_tree, spec.container_id, entries + plugin_entries())
 
     def session_exists(self, spec: RunSpec) -> bool:
         """Claude Code keeps sessions in ~/.claude/projects/<dir>/<id>.jsonl in the sandbox."""
@@ -566,10 +570,23 @@ class ClaudeCodeRunner(ExecRunner):
                 "--max-turns", str(spec.max_turns),
                 # The sandbox is the permission boundary: non-root, no capabilities, own volume,
                 # filtered network, no GitHub credential.
-                "--permission-mode", "bypassPermissions",
-                "--append-system-prompt", SYSTEM_PROMPT.format(branch=spec.branch, preview_port=spec.preview_port)]
-        if config.settings.agent_model:
-            argv += ["--model", config.settings.agent_model]
+                "--permission-mode", "bypassPermissions"]
+        from .team import BASE_PLUGIN, TEAM_PLUGIN, lead_prompt
+
+        # Kiln's skills (and, for a team, role cards), root-owned in the sandbox (team.py).
+        argv += ["--plugin-dir", BASE_PLUGIN]
+        prompt = SYSTEM_PROMPT.format(branch=spec.branch, preview_port=spec.preview_port)
+        s = config.settings
+        if spec.team:
+            argv += ["--plugin-dir", TEAM_PLUGIN]
+            prompt += lead_prompt(spec.start_sha)
+            if s.team_lead_model:
+                argv += ["--model", s.team_lead_model]
+            if s.team_lead_effort:
+                argv += ["--effort", s.team_lead_effort]
+        elif s.agent_model:
+            argv += ["--model", s.agent_model]
+        argv += ["--append-system-prompt", prompt]
         if spec.resume_session and SESSION_ID.fullmatch(spec.resume_session):
             argv += ["--resume", spec.resume_session]
         return argv
@@ -599,8 +616,17 @@ class ClaudeCodeRunner(ExecRunner):
             msg = json.loads(line)
         except ValueError:
             return super().parse(stream_no, line, outcome)
+        events = self._parse(msg, outcome)
+        if parent := msg.get("parent_tool_use_id"):  # a helper's message (team.py)
+            for ev in events:
+                if ev.get("type") == "log":
+                    ev["parent"] = str(parent)[:100]
+        return events
+
+    def _parse(self, msg: dict[str, Any], outcome: Outcome) -> list[dict[str, Any]]:
         kind = msg.get("type")
         events: list[dict[str, Any]] = []
+        helpers: list[str] = outcome.extra.setdefault("helpers", [])  # running helpers' tool ids (JSON-safe)
         if kind == "kiln_hook":  # written by kiln-hook (hooks.py); handled by RunManager, not stored
             from .hooks import parse_marker
 
@@ -618,6 +644,13 @@ class ClaudeCodeRunner(ExecRunner):
             for block in (msg.get("message") or {}).get("content") or []:
                 if block.get("type") == "text" and block.get("text", "").strip():
                     events.append({"type": "log", "kind": "text", "text": block["text"]})
+                elif block.get("type") == "tool_use" and block.get("name") in AGENT_TOOLS and block.get("id"):
+                    inp = block.get("input") or {}
+                    if len(helpers) < 200:
+                        helpers.append(str(block["id"]))
+                    events.append({"type": "log", "kind": "agent", "id": str(block["id"])[:100],
+                                   "role": str(inp.get("subagent_type") or "general-purpose")[:80],
+                                   "text": str(inp.get("description") or inp.get("prompt") or "")[:300]})
                 elif block.get("type") == "tool_use":
                     events.append({"type": "log", "kind": "tool", "name": block.get("name", "tool"),
                                    "text": summarize_tool_input(block.get("name", ""), block.get("input"))})
@@ -631,8 +664,14 @@ class ClaudeCodeRunner(ExecRunner):
             for block in (msg.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_result":
                     text = tool_result_text(block.get("content"))
-                    events.append({"type": "log", "kind": "tool_result", "is_error": bool(block.get("is_error")),
-                                   "text": text[:MAX_TOOL_RESULT] + ("…" if len(text) > MAX_TOOL_RESULT else "")})
+                    short = text[:MAX_TOOL_RESULT] + ("…" if len(text) > MAX_TOOL_RESULT else "")
+                    if block.get("tool_use_id") in helpers:
+                        helpers.remove(block["tool_use_id"])
+                        events.append({"type": "log", "kind": "agent_done", "id": str(block["tool_use_id"])[:100],
+                                       "is_error": bool(block.get("is_error")), "text": short})
+                    else:
+                        events.append({"type": "log", "kind": "tool_result", "is_error": bool(block.get("is_error")),
+                                       "text": short})
         elif kind == "result":
             outcome.extra["idle"] = True
             outcome.is_error = bool(msg.get("is_error"))
@@ -671,6 +710,27 @@ DEMO_SCRIPT: list[tuple[float, dict[str, Any]]] = [
 ]
 
 
+# With a team (team.py), the demo lead sends a scout first and has the reviewer look at the end.
+DEMO_TEAM_START: list[tuple[float, dict[str, Any]]] = [
+    (0.6, {"type": "log", "kind": "agent", "id": "demo-scout-1", "role": "kiln-team:scout",
+           "text": "Find where the project describes itself"}),
+    (0.5, {"type": "log", "kind": "tool", "name": "Grep", "text": "About|description", "parent": "demo-scout-1"}),
+    (0.4, {"type": "log", "kind": "tool_result", "is_error": False, "text": "README.md:1:# Demo project",
+           "parent": "demo-scout-1"}),
+    (0.5, {"type": "log", "kind": "agent_done", "id": "demo-scout-1", "is_error": False,
+           "text": "Only README.md:1-3 describes the project; there's no docs folder."}),
+]
+DEMO_TEAM_END: list[tuple[float, dict[str, Any]]] = [
+    (0.6, {"type": "log", "kind": "agent", "id": "demo-review-1", "role": "kiln-team:reviewer",
+           "text": "Review the README change"}),
+    (0.5, {"type": "log", "kind": "tool", "name": "Bash", "text": "git diff", "parent": "demo-review-1"}),
+    (0.6, {"type": "log", "kind": "agent_done", "id": "demo-review-1", "is_error": False,
+           "text": "The new section is accurate and matches the layout.\nVERDICT: approve"}),
+    (0.2, {"type": "log", "kind": "review", "verdict": "approve", "fingerprint": None,
+           "text": "The new section is accurate and matches the layout.\nVERDICT: approve"}),
+]
+
+
 class DemoProcess:
     def __init__(self, spec: RunSpec, scale: float = 1.0) -> None:
         self.spec = spec
@@ -703,14 +763,17 @@ class DemoProcess:
             yield {"type": "log", "kind": "error", "text": "Simulated failure"}
             self.outcome = Outcome(exit_code=1, is_error=True, error="Simulated failure")
             return
-        for delay, ev in DEMO_SCRIPT:
+        script = DEMO_SCRIPT
+        if self.spec.team:
+            script = DEMO_SCRIPT[:2] + DEMO_TEAM_START + DEMO_SCRIPT[2:-1] + DEMO_TEAM_END + DEMO_SCRIPT[-1:]
+        for delay, ev in script:
             try:
                 await asyncio.wait_for(self._cancel.wait(), timeout=delay * self.scale)
                 return
             except TimeoutError:
                 for reply in self._replies():
                     yield reply
-                yield ev
+                yield dict(ev)
         self._done = True
         for reply in self._replies():
             yield reply

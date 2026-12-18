@@ -68,3 +68,8 @@ def test_defects_escaped_and_caught_are_counted(capsys):
 def test_gates_have_a_default_for_python_tasks():
     g = ev.DEFAULT_GATES["python"]
     assert "{file}" in g["fast_cmd"] and "--cov-report=xml" in g["coverage_cmd"] and g["coverage_floor"] == 80
+
+
+def test_results_can_be_narrowed_to_a_kind():
+    recs = scored(rec("t1", True), {**rec("t2", False), "kind": "multi-file"})
+    assert [r["task"] for r in ev.of_kind(recs, ["multi-file"])] == ["t2"] and len(ev.of_kind(recs, None)) == 2

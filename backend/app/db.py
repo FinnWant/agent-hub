@@ -219,6 +219,9 @@ MIGRATIONS = [
     ("runs", "agent_id", "TEXT"),
     ("sandboxes", "quality", "TEXT"),           # JSON, quality.Quality: fast checks, protected paths, coverage
     ("runs", "quality", "TEXT"),
+    ("sandboxes", "team", "INTEGER NOT NULL DEFAULT 0"),  # runs are a lead with helpers (team.py)
+    ("runs", "team", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "roles_version", "TEXT"),           # team.ROLES_VERSION of the cards and skills it had
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -250,9 +253,11 @@ class Sandbox:
     queue_note: str | None = None
     account: str | None = None           # Claude account for its runs (accounts.py); None: "1"
     quality: str | None = None           # JSON quality gates (quality.py)
+    team: bool = False                   # a lead with helpers (team.py)
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
+        self.team = bool(self.team)
         self.queue_paused = bool(self.queue_paused)
 
     def to_dict(self) -> dict[str, Any]:
@@ -301,9 +306,12 @@ class Run:
     mission_id: str | None = None
     agent_id: str | None = None
     quality: str | None = None
+    team: bool = False
+    roles_version: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
+        self.team = bool(self.team)
 
     @property
     def active(self) -> bool:

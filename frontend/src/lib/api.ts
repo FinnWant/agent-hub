@@ -33,6 +33,8 @@ export interface Sandbox {
   account: string | null;
   /** Quality gates beyond the checks (quality.py). */
   quality: Quality;
+  /** Runs are a lead with helpers: scouts and a reviewer (team.py). */
+  team: boolean;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
 }
@@ -81,6 +83,9 @@ export interface Run {
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
+  /** A lead with helpers, and the version of Kiln's role cards and skills it had. */
+  team: boolean;
+  roles_version: string | null;
   mission_id: string | null;
   agent_id: string | null;
   runner: string;
@@ -199,11 +204,18 @@ export interface RunUsage {
   model: string;
 }
 
-export type RunEvent = { seq: number; ts: number } & (
+export type RunEvent = { seq: number; ts: number; /** Set on a helper's events: the tool call that started it. */ parent?: string } & (
   | { type: "log"; kind: "text" | "tool" | "tool_result" | "system" | "stderr" | "stdout" | "result" | "error" | "user";
       text: string; name?: string; is_error?: boolean }
-  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final"; passed: boolean;
-      exit_code: number | null; timed_out: boolean; seconds: number; attempt?: number }
+  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit"; passed: boolean;
+      step?: "checks" | "protected" | "coverage" | "fast" | "review";
+      exit_code?: number | null; timed_out?: boolean; seconds: number; attempt?: number; file?: string;
+      percent?: number | null }
+  /** A helper (subagent) the lead started, and its return. */
+  | { type: "log"; kind: "agent"; id: string; role: string; text: string }
+  | { type: "log"; kind: "agent_done"; id: string; is_error: boolean; text: string }
+  /** The reviewer's verdict (gate 2), as Kiln read it. */
+  | { type: "log"; kind: "review"; verdict: "approve" | "changes" | null; fingerprint: string | null; text: string }
   | { type: "log"; kind: "request"; request: string; request_kind: OwnerRequest["kind"]; title: string;
       text: string; options: string[] }
   | { type: "log"; kind: "answer"; request: string; state: "answered" | "expired"; text: string }
@@ -317,6 +329,8 @@ export interface SystemInfo {
     claude_token: boolean;
     /** Claude accounts with a token on the server, e.g. ["1", "2"]. */
     claude_accounts: string[];
+    /** Team runs: the models of the lead and its helpers. */
+    team: { lead: string | null; scout: string; reviewer: string; roles_version: string };
     github_token: boolean;
     model: string | null;
     run_timeout_default: number;
@@ -439,7 +453,7 @@ export const api = {
   destroy: (id: string) => request<void>("DELETE", `/sandboxes/${encodeURIComponent(id)}`),
   accounts: () => request<Account[]>("GET", "/accounts"),
   updateSandbox: (id: string, body: { allow_push?: boolean; verify_cmd?: string; budget_usd?: number; base_branch?: string;
-    approval_rules?: string; account?: string; quality?: QualityUpdate }) =>
+    approval_rules?: string; account?: string; quality?: QualityUpdate; team?: boolean }) =>
     request<Sandbox>("PATCH", `/sandboxes/${encodeURIComponent(id)}`, body),
   findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
   runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),

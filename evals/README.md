@@ -35,6 +35,16 @@ python3 evals/run_evals.py run --label phase1 --gates
 task's sandbox; a task's own `"gates"` object (the same fields as the Settings card:
 `fast_cmd`, `protected`, `coverage_cmd`, `coverage_file`, `coverage_floor`) replaces the default.
 
+To measure teams (Phase 2) against Phase 1 on the tasks that span several files:
+
+```bash
+python3 evals/run_evals.py run --label phase2 --gates --team --kind multi-file
+python3 evals/run_evals.py compare evals/results/phase1-*.jsonl evals/results/phase2-*.jsonl --kind multi-file
+```
+
+Phase 2 is done when it verifies more multi-file tasks than Phase 1 at a cost per verified task
+you find acceptable.
+
 ```bash
 python3 evals/run_evals.py summary evals/results/baseline-*.jsonl
 python3 evals/run_evals.py compare evals/results/baseline-A.jsonl evals/results/phase1-B.jsonl

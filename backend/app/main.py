@@ -24,6 +24,7 @@ from . import demo, files as files_mod, preview as preview_mod
 from .db import Run
 from .monitor import Monitor
 from .quality import Quality
+from .team import ROLES_VERSION as TEAM_ROLES_VERSION
 from .notify import Notifier, push_endpoint_ok
 from .docker_backend import Backend, BackendError, DockerBackend, FakeBackend, NotManaged
 from .runners import MAX_MESSAGE, RunError, default_runners
@@ -266,6 +267,8 @@ def system(_: Admin, svc: Svc) -> dict:
                   "claude_accounts": sorted(s.claude_tokens) or (["1"] if s.demo_mode else []),
                   "github_token": bool(s.github_token) or s.demo_mode,
                   "model": s.agent_model or None,
+                  "team": {"lead": s.team_lead_model or None, "scout": s.team_scout_model,
+                           "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION},
                   "run_timeout_default": s.run_timeout_default,
                   "run_timeout_max": s.run_timeout_max,
                   "run_max_turns_default": s.run_max_turns_default},
@@ -363,6 +366,7 @@ class SandboxSettings(BaseModel):
     base_branch: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
     account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
     quality: QualitySettings | None = None    # quality gates (quality.py), from the next run
+    team: bool | None = None                  # runs are a lead with helpers (team.py), from the next run
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
@@ -372,7 +376,7 @@ def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Re
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
                              approval_rules=body.approval_rules, base_branch=body.base_branch,
                              account=body.account,
-                             quality=body.quality.model_dump() if body.quality else None)
+                             quality=body.quality.model_dump() if body.quality else None, team=body.team)
     return sandbox_out(sb, runs)
 
 

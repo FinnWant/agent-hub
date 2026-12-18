@@ -191,6 +191,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
           disabled={saving || (!canPush && !sb.allow_push)} onClick={togglePush} />
       </div>
       <AccountSetting sb={sb} system={system} onChanged={onChanged} />
+      <TeamSetting sb={sb} system={system} onChanged={onChanged} />
       <BaseBranchSetting sb={sb} onChanged={onChanged} />
       <ChecksSetting sb={sb} onChanged={onChanged} />
       <QualitySetting sb={sb} onChanged={onChanged} />
@@ -388,6 +389,39 @@ function ChecksSetting({ sb, onChanged }: { sb: Sandbox; onChanged: () => void }
         </button>
       </div>
     </form>
+  );
+}
+
+function TeamSetting({ sb, system, onChanged }: { sb: Sandbox; system: SystemInfo | null; onChanged: () => void }) {
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const t = system?.agent.team;
+  const toggle = async () => {
+    setSaving(true);
+    try {
+      await api.updateSandbox(sb.id, { team: !sb.team });
+      toast("success", !sb.team ? "Team on; it applies from the next run" : "Team off; it applies from the next run");
+      onChanged();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="card toggle-row" style={{ marginBottom: 16 }}>
+      <div>
+        <strong id="team-label">Lead with helpers</strong>
+        <p>
+          The agent becomes a lead{t?.lead ? ` (${t.lead})` : ""} that sends questions to read-only scouts
+          {t ? ` (${t.scout})` : ""} and has a reviewer{t ? ` (${t.reviewer})` : ""} check its work before it
+          finishes: Kiln won't let it stop until the reviewer approves the current diff. Uses more of your plan's
+          usage than a single agent; best for changes across several files.
+        </p>
+      </div>
+      <button className="toggle" role="switch" aria-checked={sb.team} aria-labelledby="team-label"
+        disabled={saving} onClick={toggle} />
+    </div>
   );
 }
 

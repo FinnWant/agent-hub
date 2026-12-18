@@ -236,7 +236,8 @@ class SandboxService:
     def update_settings(self, sandbox_id: str, ip: str, *, allow_push: bool | None = None,
                         verify_cmd: str | None = None, budget_usd: float | None = None,
                         approval_rules: str | None = None, base_branch: str | None = None,
-                        account: str | None = None, quality: dict | None = None) -> Sandbox:
+                        account: str | None = None, quality: dict | None = None,
+                        team: bool | None = None) -> Sandbox:
         """verify_cmd: None leaves it, "" removes the checks. quality: the fields given change
         (protected is text, one pattern per line; see quality.py)."""
         sb = self.get(sandbox_id)
@@ -258,6 +259,8 @@ class SandboxService:
             if account not in config.settings.claude_tokens and not config.settings.demo_mode:
                 raise SandboxError(f"Claude account {account} has no token configured on the server")
             changes["account"] = account
+        if team is not None and team != sb.team:
+            changes["team"] = team
         if quality:
             from dataclasses import replace
 
