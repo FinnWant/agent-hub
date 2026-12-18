@@ -221,8 +221,12 @@ def plugin_entries() -> list[tuple[str, bytes | None, int]]:
     return out
 
 
-def lead_prompt(start_sha: str | None) -> str:
-    return LEAD_PROMPT.format(start=start_sha or "see `git log`; the run's first commit's parent")
+def lead_prompt(start_sha: str | None, mission: bool = False) -> str:
+    text = LEAD_PROMPT.format(start=start_sha or "see `git log`; the run's first commit's parent")
+    if mission:  # a mission's coding goes to builders by default (orchestrator.MISSION_PROMPT)
+        text = text.replace("You write the code yourself; helpers don't edit.",
+                            "Scouts and the reviewer don't edit; in this mission, builders (below) write the code.")
+    return text
 
 
 # ---------------------------------------------------------------------------
