@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from urllib.parse import urlsplit
 from typing import Annotated, Literal
 
@@ -22,6 +23,7 @@ from .db import ACTIVE_RUN_STATES, Database, Sandbox
 from . import demo, files as files_mod, preview as preview_mod
 from .db import Run
 from .monitor import Monitor
+from .quality import Quality
 from .notify import Notifier, push_endpoint_ok
 from .docker_backend import Backend, BackendError, DockerBackend, FakeBackend, NotManaged
 from .runners import MAX_MESSAGE, RunError, default_runners
@@ -274,7 +276,7 @@ def system(_: Admin, svc: Svc) -> dict:
 def templates(_: Admin, svc: Svc) -> list[dict]:
     return [{"name": t.name, "description": t.description, "image": t.image,
              "preview_port": t.preview_port, "built": svc.backend.image_exists(t.image),
-             "check_hint": t.check_hint}
+             "check_hint": t.check_hint, "quality_hints": t.quality_hints}
             for t in TEMPLATES.values()]
 
 
@@ -289,6 +291,7 @@ def sandbox_out(sb: Sandbox, runs: RunManager | None = None, monitor: Monitor | 
     d["memory_usage"] = monitor.memory.get(sb.id) if monitor and sb.state == "running" else None
     d.pop("volume")
     d.pop("container_id")
+    d["quality"] = asdict(Quality.load(sb.quality))
     if runs is not None:
         last = runs.db.list_runs(sandbox_id=sb.id, limit=1)
         d["last_run"] = ({"id": last[0].id, "state": last[0].state, "created_at": last[0].created_at,
@@ -342,6 +345,15 @@ def get_sandbox(sandbox_id: str, _: Admin, svc: Svc, runs: Runs, mon: Mon) -> di
     return sandbox_out(svc.get(sandbox_id), runs, mon)
 
 
+class QualitySettings(BaseModel):
+    """Fields left out stay as they are; "" turns one off."""
+    fast_cmd: str | None = Field(default=None, max_length=1000)    # after each edit; {file} = the file
+    protected: str | None = Field(default=None, max_length=10_000)  # one path pattern per line
+    coverage_cmd: str | None = Field(default=None, max_length=1000)
+    coverage_file: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$")
+    coverage_floor: int | None = Field(default=None, ge=0, le=100)
+
+
 class SandboxSettings(BaseModel):
     allow_push: bool | None = None
     verify_cmd: str | None = Field(default=None, max_length=1000)  # "" removes the checks
@@ -350,6 +362,7 @@ class SandboxSettings(BaseModel):
     # "" goes back to the repository's default branch; applies from the next run.
     base_branch: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
     account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
+    quality: QualitySettings | None = None    # quality gates (quality.py), from the next run
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
@@ -358,8 +371,22 @@ def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Re
     sb = svc.update_settings(sandbox_id, auth.client_ip(request), allow_push=body.allow_push,
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
                              approval_rules=body.approval_rules, base_branch=body.base_branch,
-                             account=body.account)
+                             account=body.account,
+                             quality=body.quality.model_dump() if body.quality else None)
     return sandbox_out(sb, runs)
+
+
+@app.get("/api/sandboxes/{sandbox_id}/findings")
+def sandbox_findings(sandbox_id: str, _: Admin, svc: Svc, runs: Runs) -> dict:
+    """Problems the quality gates caught in this sandbox's runs, counted by kind; recurring ones
+    (the same problem in more than one run) are candidates for a new check."""
+    from .quality import KIND_TEXT, recurring
+
+    svc.get(sandbox_id)
+    return {"by_kind": runs.db.finding_counts(sandbox_id), "kinds": KIND_TEXT,
+            "recurring": recurring(runs, sandbox_id, limit=20),
+            "recent": runs.db.findings(sandbox_id=sandbox_id, limit=50),
+            "threshold": config.settings.correction_threshold}
 
 
 @app.post("/api/sandboxes/{sandbox_id}/start")

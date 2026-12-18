@@ -25,6 +25,16 @@ the sandbox is removed. Results go to `evals/results/<label>-<time>.jsonl`, one 
   `--account 2` puts the runs on your second account. `--task <id>` runs only some tasks.
 - **Inspecting:** `--keep` leaves the sandboxes in place so you can look at them.
 
+To measure the quality gates (Phase 1), run the same tasks with them on and compare:
+
+```bash
+python3 evals/run_evals.py run --label phase1 --gates
+```
+
+`--gates` sets a syntax check after each edit and coverage of changed lines (80% floor) on each
+task's sandbox; a task's own `"gates"` object (the same fields as the Settings card:
+`fast_cmd`, `protected`, `coverage_cmd`, `coverage_file`, `coverage_floor`) replaces the default.
+
 ```bash
 python3 evals/run_evals.py summary evals/results/baseline-*.jsonl
 python3 evals/run_evals.py compare evals/results/baseline-A.jsonl evals/results/phase1-B.jsonl
@@ -37,6 +47,8 @@ python3 evals/run_evals.py compare evals/results/baseline-A.jsonl evals/results/
 | **verified** | Hidden tests pass, the regression suite passes, and the run started from the pinned commit. This is the headline number. |
 | false successes | The run said it succeeded but isn't verified. These are the defects the quality gates have to catch. |
 | cost per verified task | Gateway-metered usage at API list prices ÷ verified tasks. A subscription isn't billed per token; this is for comparing approaches. |
+| **escaped** | Defects that got through: the run finished as a success, but the hidden tests or the regression suite fail. Phase 1's exit check wants fewer than the baseline. |
+| caught by the gates | Problems Kiln's gates caught and sent back during the runs, by kind (fast check, checks failed, coverage, protected files). |
 | tokens per verified task | The same, in tokens. |
 | median minutes | Run time, not counting time spent waiting on you. |
 | **error amplification** | `compare` only: B's failure rate ÷ A's. The plan's gate for multi-agent missions is ≤ 1.0 against the single-agent baseline. |

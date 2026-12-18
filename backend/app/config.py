@@ -130,6 +130,11 @@ class Settings:
     # agent is sent back to fix failing checks before it may stop anyway.
     verify_timeout: int = _int("VERIFY_TIMEOUT", 10 * 60)
     verify_max_repairs: int = _int("VERIFY_MAX_REPAIRS", 3)
+    # Quality gates (quality.py): how long a fast check after an edit may take, and in how many
+    # runs the same problem must come up before it counts as recurring (and the owner is asked
+    # to turn it into a check).
+    fast_check_timeout: int = _int("FAST_CHECK_TIMEOUT", 60)
+    correction_threshold: int = _int("CORRECTION_THRESHOLD", 2)
     # Owner requests (owner.py): how long an approval waits before it is denied, how long a run
     # over its budget waits before it is stopped, how long `kiln-ask` waits before the agent
     # carries on (a later answer arrives as a message), and how often usage is read.

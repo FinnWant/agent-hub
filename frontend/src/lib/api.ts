@@ -31,8 +31,47 @@ export interface Sandbox {
   queue_note: string | null;
   /** The Claude account ("1" or "2") its runs use; null means account 1. */
   account: string | null;
+  /** Quality gates beyond the checks (quality.py). */
+  quality: Quality;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
+}
+
+export interface Quality {
+  /** Run after each file edit; {file} is the edited path. "" when off. */
+  fast_cmd: string;
+  /** Path patterns the agent may not change (relative to /workspace). */
+  protected: string[];
+  /** Writes a Cobertura report; coverage of the run's changed lines must reach the floor. */
+  coverage_cmd: string;
+  coverage_file: string;
+  coverage_floor: number;
+}
+
+export interface QualityUpdate {
+  fast_cmd?: string;
+  /** One pattern per line. */
+  protected?: string;
+  coverage_cmd?: string;
+  coverage_file?: string;
+  coverage_floor?: number;
+}
+
+export interface Finding {
+  id: number;
+  run_id: string;
+  kind: string;
+  key: string;
+  detail: string;
+  created_at: number;
+}
+
+export interface Findings {
+  by_kind: Record<string, number>;
+  kinds: Record<string, string>;
+  recurring: { kind: string; key: string; runs: number; times: number; last: number; detail: string }[];
+  recent: Finding[];
+  threshold: number;
 }
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
@@ -248,6 +287,7 @@ export interface Template {
   preview_port: number;
   built: boolean;
   check_hint: string;
+  quality_hints: Partial<Record<"profile" | "fast_cmd" | "coverage_cmd" | "coverage_file" | "protected", string>>;
 }
 
 export interface SystemInfo {
@@ -399,8 +439,9 @@ export const api = {
   destroy: (id: string) => request<void>("DELETE", `/sandboxes/${encodeURIComponent(id)}`),
   accounts: () => request<Account[]>("GET", "/accounts"),
   updateSandbox: (id: string, body: { allow_push?: boolean; verify_cmd?: string; budget_usd?: number; base_branch?: string;
-    approval_rules?: string; account?: string }) =>
+    approval_rules?: string; account?: string; quality?: QualityUpdate }) =>
     request<Sandbox>("PATCH", `/sandboxes/${encodeURIComponent(id)}`, body),
+  findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
   runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
     max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string }) =>

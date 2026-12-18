@@ -51,3 +51,20 @@ def test_results_round_trip(tmp_path):
     p = tmp_path / "x.jsonl"
     p.write_text("".join(json.dumps(r) + "\n" for r in scored(rec("t1", True))))
     assert ev.load_results([str(p)])[0]["task"] == "t1"
+
+
+def test_defects_escaped_and_caught_are_counted(capsys):
+    a = scored(rec("t1", True), rec("t2", False))
+    b = scored({**rec("t1", True), "findings": {"fast_check": 2, "check_failed": 1}},
+               {**rec("t2", True), "findings": {"coverage_below_floor": 1}})
+    ma, mb = ev.metrics(a), ev.metrics(b)
+    assert ma["escaped"] == 1 and ma["caught"] == {}
+    assert mb["escaped"] == 0 and mb["caught"] == {"check_failed": 1, "coverage_below_floor": 1, "fast_check": 2}
+    ev.compare(a, b)
+    out = capsys.readouterr().out
+    assert "escaped" in out and "caught: fast_check" in out
+
+
+def test_gates_have_a_default_for_python_tasks():
+    g = ev.DEFAULT_GATES["python"]
+    assert "{file}" in g["fast_cmd"] and "--cov-report=xml" in g["coverage_cmd"] and g["coverage_floor"] == 80

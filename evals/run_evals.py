@@ -98,7 +98,22 @@ def load_tasks(only: list[str] | None = None) -> list[dict]:
     return tasks
 
 
-def setup_sandbox(k: Kiln, task: dict, account: str | None) -> str:
+# The quality gates a `run --gates` attempt turns on (Kiln's Phase 1), unless a task sets its own
+# "gates". A syntax check after every edit, and coverage of the run's changed lines.
+VENV = ("cd backend && python3 -m venv /tmp/kiln-eval-venv && "
+        "/tmp/kiln-eval-venv/bin/pip install -q -r requirements-dev.txt pytest-cov && ")
+DEFAULT_GATES = {
+    "python": {
+        "fast_cmd": "case {file} in *.py) python3 -m py_compile {file};; esac",
+        "coverage_cmd": VENV + "/tmp/kiln-eval-venv/bin/python -m pytest -q -p no:cacheprovider --cov=app "
+                               "--cov-report=xml:../coverage.xml",
+        "coverage_file": "coverage.xml",
+        "coverage_floor": 80,
+    },
+}
+
+
+def setup_sandbox(k: Kiln, task: dict, account: str | None, gates: bool = False) -> str:
     """A fresh sandbox with the repository cloned and a local branch pinned to base_commit, so
     every attempt starts from the same code however the repository moves on."""
     name = f"eval-{task['id']}"[:40]
@@ -115,6 +130,8 @@ def setup_sandbox(k: Kiln, task: dict, account: str | None) -> str:
     settings: dict = {"base_branch": PIN_BRANCH, "verify_cmd": task.get("checks", "")}
     if account:
         settings["account"] = account
+    if gates:
+        settings["quality"] = task.get("gates", DEFAULT_GATES.get(task["template"], {}))
     k.call("PATCH", f"/sandboxes/{sid}", settings)
     return sid
 
@@ -143,11 +160,12 @@ def wait_run(k: Kiln, rid: str, limit_s: float) -> dict:
         time.sleep(10)
 
 
-def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool) -> dict:
-    rec: dict = {"task": task["id"], "kind": task["kind"], "label": label, "started_at": time.time()}
+def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool, gates: bool = False) -> dict:
+    rec: dict = {"task": task["id"], "kind": task["kind"], "label": label, "started_at": time.time(),
+                 "gates": gates}
     sid = None
     try:
-        sid = setup_sandbox(k, task, account)
+        sid = setup_sandbox(k, task, account, gates)
         run = k.call("POST", f"/sandboxes/{sid}/runs", {
             "prompt": task["prompt"], "fresh": True, "timeout_minutes": task.get("timeout_minutes", 30),
             "max_turns": task.get("max_turns", 100)})
@@ -161,6 +179,7 @@ def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool) ->
                     "duration_s": round((run["finished_at"] or time.time()) - (run["started_at"] or time.time()), 1),
                     "cost_est": run["cost_est"], "usage": run["usage"],
                     "files": ((run.get("report") or {}).get("facts") or {}).get("files")})
+        rec["findings"] = findings_of(k, sid, run["id"])
         if run.get("branch") and run.get("commit_sha"):
             k.sh(sid, ["git", "checkout", "-q", run["branch"]], 60)
         rec["acceptance"] = run_command(k, sid, task["acceptance"])
@@ -175,6 +194,19 @@ def attempt(k: Kiln, task: dict, label: str, account: str | None, keep: bool) ->
                 print(f"  couldn't remove sandbox {sid}: {e}", file=sys.stderr)
     rec["verified"] = verified(rec)
     return rec
+
+
+def findings_of(k: Kiln, sid: str, run_id: str) -> dict[str, int]:
+    """What Kiln's gates caught during the run, counted by kind (empty before Phase 1)."""
+    try:
+        recent = k.call("GET", f"/sandboxes/{sid}/findings").get("recent", [])
+    except KilnError:
+        return {}
+    out: dict[str, int] = {}
+    for f in recent:
+        if f.get("run_id") == run_id:
+            out[f["kind"]] = out.get(f["kind"], 0) + 1
+    return out
 
 
 def verified(rec: dict) -> bool:
@@ -204,6 +236,10 @@ def metrics(recs: list[dict]) -> dict:
     cost = sum(r.get("cost_est") or 0 for r in scored)
     toks = sum(((r.get("usage") or {}).get("input", 0) + (r.get("usage") or {}).get("output", 0)) for r in scored)
     durations = [r["duration_s"] for r in scored if r.get("duration_s")]
+    caught: dict[str, int] = {}
+    for r in scored:
+        for kind, count in (r.get("findings") or {}).items():
+            caught[kind] = caught.get(kind, 0) + count
     return {
         "tasks": len(recs), "scored": n, "harness_errors": len(recs) - n,
         "verified": len(ok), "success": len(ok) / n if n else 0.0,
@@ -211,6 +247,11 @@ def metrics(recs: list[dict]) -> dict:
         # A run that says it succeeded but fails the hidden tests: the defect Kiln must catch.
         "false_success": sum(r.get("state") == "succeeded" and not r["verified"] for r in scored) / n if n else 0.0,
         "checks_passed": sum(r.get("checks") == "passed" for r in scored),
+        # Defects that got through: the run finished as a success but the hidden tests or the
+        # regression suite fail. The Phase 1 exit check wants fewer of these than the baseline.
+        "escaped": sum(r.get("state") == "succeeded" and not r["verified"] for r in scored),
+        # Defects Kiln's gates caught (and sent back) during the runs, by kind.
+        "caught": dict(sorted(caught.items())),
         "cost_est": round(cost, 2),
         "cost_per_verified": round(cost / len(ok), 2) if ok else None,
         "tokens_per_verified": round(toks / len(ok)) if ok else None,
@@ -233,15 +274,20 @@ def print_summary(recs: list[dict]) -> None:
           f" · false successes {m['false_success']:.0%}"
           f" · ~${m['cost_est']} at API prices{per}"
           f" · median {m['median_minutes']} min{errors}")
+    if m["caught"]:
+        print("  caught by the gates: " + ", ".join(f"{k} {v}" for k, v in m["caught"].items()))
 
 
 def compare(a: list[dict], b: list[dict]) -> None:
     ma, mb = metrics(a), metrics(b)
     print(f"{'':<22}{'A':>12}{'B':>12}")
-    for key in ("verified", "success", "false_success", "cost_per_verified", "tokens_per_verified", "median_minutes"):
+    for key in ("verified", "success", "false_success", "escaped", "cost_per_verified", "tokens_per_verified",
+                "median_minutes"):
         va, vb = ma[key], mb[key]
         fmt = (lambda v: f"{v:.0%}") if key in ("success", "false_success") else (lambda v: f"{v}")
         print(f"{key:<22}{fmt(va) if va is not None else '-':>12}{fmt(vb) if vb is not None else '-':>12}")
+    for kind in sorted(set(ma["caught"]) | set(mb["caught"])):
+        print(f"{'caught: ' + kind:<22}{ma['caught'].get(kind, 0):>12}{mb['caught'].get(kind, 0):>12}")
     fa, fb = 1 - ma["success"], 1 - mb["success"]
     # The plan's gate for multi-agent missions: B's failure rate over A's must stay <= 1.0.
     amp = f"{fb / fa:.2f}" if fa else ("1.00" if not fb else "inf")
@@ -271,7 +317,7 @@ def cmd_run(args) -> int:
     recs = []
     for i, task in enumerate(tasks, 1):
         print(f"[{i}/{len(tasks)}] {task['id']}", flush=True)
-        rec = attempt(k, task, args.label, args.account, args.keep)
+        rec = attempt(k, task, args.label, args.account, args.keep, args.gates)
         recs.append(rec)
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -314,6 +360,8 @@ def main(argv: list[str]) -> int:
     r.add_argument("--task", action="append", help="only this task (repeatable)")
     r.add_argument("--account", choices=["1", "2"], help="Claude account for the runs")
     r.add_argument("--keep", action="store_true", help="keep the sandboxes for inspection")
+    r.add_argument("--gates", action="store_true",
+                   help="turn on the quality gates (fast checks, coverage of changed lines)")
     v = sub.add_parser("validate", help="check the tasks themselves, without an agent")
     v.add_argument("--task", action="append")
     s = sub.add_parser("summary", help="summarise results files")

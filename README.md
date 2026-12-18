@@ -252,7 +252,28 @@ queued → running → succeeded | failed | cancelled | timed_out
    agent wants to finish, a Kiln Stop hook runs them in the sandbox; if they fail, the agent
    gets the output and keeps working, up to `VERIFY_MAX_REPAIRS` (3) rounds. After the run Kiln
    runs them once more and records *checks pass* or *checks fail* on the run. Checks prove
-   what the project's tests prove, no more: the agent can edit tests too, so review the diff.
+   what the project's tests prove, no more: the agent can edit tests too, so review the diff
+   (or protect them, below).
+
+   **Quality gates** (optional, per sandbox in Settings; each template suggests a fuller checks
+   profile: lint, types, duplicate code, the dependency rule, tests):
+   - *After each edit:* a quick command run on the file the agent just edited (`ruff check
+     {file}`). A failure goes straight back to the agent (a PostToolUse hook) while the mistake
+     is one edit old.
+   - *Protected files:* path patterns (`tests/acceptance/**`) the agent can't edit (a PreToolUse
+     hook denies it, without asking you). After the run, Kiln compares them with where the run
+     started, so a change made any other way (a shell command) still fails the gate.
+   - *Coverage of changed lines:* a command that writes a Cobertura XML report. The lines the run
+     added or changed must be covered to the floor (default 80%); uncovered lines are listed for
+     the agent.
+
+   The gate runs protected files, then checks, then coverage, at the Stop hook (sharing the
+   repair rounds) and once more after the run; a run that fails it is never pushed.
+   **Findings:** everything a gate or hook catches is recorded by kind and by what it was about
+   (a lint code, a failing test, a path); `GET /api/sandboxes/{id}/findings` and the Settings
+   page count them. The same problem in a second run is *recurring*: it goes into the ledger's
+   "Recurring problems" section for the agent, and you're notified to turn it into a check
+   (`CORRECTION_THRESHOLD`, 2 runs). Corrections become rules, not reminders.
    **Usage and budgets.** The gateway meters every Messages API call made with the run's key
    (from the real responses, so the agent can't fake it): tokens, prompt size, and a cost
    estimate at API list prices (a subscription isn't billed per token). With a budget per run
@@ -330,7 +351,8 @@ mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
-is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`). See
+is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`;
+`--gates` turns the quality gates on, to compare against it). See
 [evals/README.md](evals/README.md). `POST /api/sandboxes/{id}/clone` clones a sandbox's
 repository before its first run. The harness uses it to pin each task to a commit, and it's
 handy for browsing a repository's files before anything has run.

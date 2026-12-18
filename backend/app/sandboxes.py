@@ -236,8 +236,9 @@ class SandboxService:
     def update_settings(self, sandbox_id: str, ip: str, *, allow_push: bool | None = None,
                         verify_cmd: str | None = None, budget_usd: float | None = None,
                         approval_rules: str | None = None, base_branch: str | None = None,
-                        account: str | None = None) -> Sandbox:
-        """verify_cmd: None leaves it, "" removes the checks."""
+                        account: str | None = None, quality: dict | None = None) -> Sandbox:
+        """verify_cmd: None leaves it, "" removes the checks. quality: the fields given change
+        (protected is text, one pattern per line; see quality.py)."""
         sb = self.get(sandbox_id)
         changes: dict = {}
         if allow_push is not None and allow_push != sb.allow_push:
@@ -257,6 +258,28 @@ class SandboxService:
             if account not in config.settings.claude_tokens and not config.settings.demo_mode:
                 raise SandboxError(f"Claude account {account} has no token configured on the server")
             changes["account"] = account
+        if quality:
+            from dataclasses import replace
+
+            from .quality import Quality, parse_patterns
+
+            q = Quality.load(sb.quality)
+            fields = {k: v for k, v in quality.items() if v is not None}
+            try:
+                if "protected" in fields:
+                    fields["protected"] = parse_patterns(fields["protected"])
+            except ValueError as e:
+                raise SandboxError(str(e)) from e
+            for k in ("fast_cmd", "coverage_cmd", "coverage_file"):
+                if k in fields:
+                    fields[k] = fields[k].strip()
+            if fields.get("coverage_file") == "":
+                fields["coverage_file"] = "coverage.xml"
+            if (cf := fields.get("coverage_file")) and (cf.startswith("/") or ".." in cf.split("/")):
+                raise SandboxError("The coverage report must be a path inside /workspace")
+            new = replace(q, **fields)
+            if new != q:
+                changes["quality"] = new.dump()
         if changes:
             self.db.update_sandbox(sb, **changes)
             self.db.audit(ip, "sandbox.settings", sb.id, detail=changes)

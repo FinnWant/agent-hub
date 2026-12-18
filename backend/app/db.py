@@ -162,6 +162,20 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS tasks_mission ON tasks(mission_id);
 
+-- Problems a quality gate or hook caught (quality.py), counted by kind; the same (kind, key) in
+-- two runs of a sandbox is a recurring problem.
+CREATE TABLE IF NOT EXISTS findings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    sandbox_id  TEXT NOT NULL,
+    run_id      TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- check_failed | fast_check | protected_edit | ...
+    key         TEXT NOT NULL,          -- what it was about: a lint code, a test, a path
+    detail      TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS findings_sandbox ON findings(sandbox_id, kind, key);
+CREATE INDEX IF NOT EXISTS findings_run ON findings(run_id);
+
 CREATE TABLE IF NOT EXISTS run_events (
     run_id  TEXT NOT NULL,
     seq     INTEGER NOT NULL,
@@ -203,6 +217,8 @@ MIGRATIONS = [
     ("runs", "account", "TEXT"),
     ("runs", "mission_id", "TEXT"),
     ("runs", "agent_id", "TEXT"),
+    ("sandboxes", "quality", "TEXT"),           # JSON, quality.Quality: fast checks, protected paths, coverage
+    ("runs", "quality", "TEXT"),
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -233,6 +249,7 @@ class Sandbox:
     queue_paused: bool = False           # queued tasks wait (taskqueue.py)
     queue_note: str | None = None
     account: str | None = None           # Claude account for its runs (accounts.py); None: "1"
+    quality: str | None = None           # JSON quality gates (quality.py)
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
@@ -283,6 +300,7 @@ class Run:
     account: str | None = None
     mission_id: str | None = None
     agent_id: str | None = None
+    quality: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
@@ -483,6 +501,52 @@ class Database:
                 "SELECT seq, ts, data FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                 (run_id, after_seq, limit)).fetchall()
         return [{"seq": r["seq"], "ts": r["ts"], **json.loads(r["data"])} for r in rows]
+
+    # ---- findings (quality.py) ------------------------------------------------
+
+    def add_finding(self, sandbox_id: str, run_id: str, kind: str, key: str, detail: str) -> None:
+        with self._lock:
+            self._conn.execute("INSERT INTO findings (sandbox_id, run_id, kind, key, detail, created_at) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (sandbox_id, run_id, kind, key, detail, time.time()))
+
+    def finding_runs(self, sandbox_id: str, kind: str, key: str) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT DISTINCT run_id FROM findings WHERE sandbox_id = ? AND kind = ? AND key = ?",
+                                      (sandbox_id, kind, key)).fetchall()
+        return {r[0] for r in rows}
+
+    def finding_groups(self, sandbox_id: str) -> list[dict[str, Any]]:
+        """(kind, key) with how many runs and times it came up, the latest detail first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT kind, key, COUNT(DISTINCT run_id) AS runs, COUNT(*) AS times, MAX(created_at) AS last, "
+                "(SELECT detail FROM findings f2 WHERE f2.sandbox_id = f.sandbox_id AND f2.kind = f.kind "
+                " AND f2.key = f.key ORDER BY id DESC LIMIT 1) AS detail "
+                "FROM findings f WHERE sandbox_id = ? GROUP BY kind, key ORDER BY runs DESC, last DESC",
+                (sandbox_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def findings(self, sandbox_id: str | None = None, run_id: str | None = None,
+                 limit: int = 100) -> list[dict[str, Any]]:
+        q, args = "SELECT * FROM findings WHERE 1=1", []
+        if sandbox_id:
+            q += " AND sandbox_id = ?"
+            args.append(sandbox_id)
+        if run_id:
+            q += " AND run_id = ?"
+            args.append(run_id)
+        q += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(q, args).fetchall()]
+
+    def finding_counts(self, sandbox_id: str | None = None, since: float = 0) -> dict[str, int]:
+        q, args = "SELECT kind, COUNT(*) FROM findings WHERE created_at >= ?", [since]
+        if sandbox_id:
+            q += " AND sandbox_id = ?"
+            args.append(sandbox_id)
+        with self._lock:
+            return {r[0]: r[1] for r in self._conn.execute(q + " GROUP BY kind", args).fetchall()}
 
     # ---- queued tasks --------------------------------------------------------
 
