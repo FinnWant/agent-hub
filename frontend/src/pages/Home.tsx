@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { PageBack } from "../components/BackLink";
 import { api, type Account, type Sandbox, type SystemInfo } from "../lib/api";
 import { ago, bytes, clock, gib, repoLabel } from "../lib/format";
@@ -88,7 +88,7 @@ function AccountsPanel() {
   if (!list.length) return null;
   return (
     <section className="card" aria-label="Claude accounts" style={{ marginTop: 16 }}>
-      <div className="meters">
+      <div className="meters meters-even" style={{ "--cols": list.length } as CSSProperties}>
         {list.map((a: Account) => {
           const h5 = a.usage["5h"];
           return (
@@ -102,13 +102,12 @@ function AccountsPanel() {
                   ? <>At limit <small>until {clock(a.limited_until)}</small></>
                   : <>{tokens(h5.input + h5.output)} <small>tokens, last 5 h</small></>}
               </div>
-              <div className="legend">
-                <span className="mono">
-                  {h5.runs} run{h5.runs === 1 ? "" : "s"} · ~${h5.cost_est.toFixed(2)} at API prices · 7 d ~$
-                  {a.usage["7d"].cost_est.toFixed(2)}
-                </span>
+              <div className="legend legend-keep mono">
+                <span>{h5.runs} run{h5.runs === 1 ? "" : "s"}</span>
+                <span>~${h5.cost_est.toFixed(2)} at API prices</span>
+                <span>7 d ~${a.usage["7d"].cost_est.toFixed(2)}</span>
               </div>
-              <div className="legend">
+              <div className="legend legend-keep">
                 <span>{a.sandboxes.length ? a.sandboxes.map((s) => s.name).join(", ") : "No sandboxes"}</span>
               </div>
             </div>

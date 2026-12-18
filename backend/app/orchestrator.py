@@ -135,13 +135,15 @@ what you leave in the worktree, and the lead merges it.
    "assumptions": ["..."], "open_questions": ["..."], "risks": ["..."]}
   files_changed: every file you changed, relative to the worktree, and nothing else. Kiln checks
   it against your diff.
-- Finish with a short summary: Done, Not done, Assumptions, Risks.
+- Finish with a short summary: Done, Not done, Assumptions, Risks. @STYLE@
 """
 
 
 def builder_prompt(spec: RunSpec) -> str:
+    from .runners import REPORT_STYLE
+
     return (BUILDER_PROMPT.replace("@WORKDIR@", spec.workdir).replace("@BRANCH@", spec.branch)
-            .replace("@START@", spec.start_sha or "(its start commit)"))
+            .replace("@START@", spec.start_sha or "(its start commit)").replace("@STYLE@", REPORT_STYLE))
 
 
 # ---------------------------------------------------------------------------

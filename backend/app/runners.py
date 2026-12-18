@@ -429,6 +429,15 @@ class ScriptRunner(ExecRunner):
         return ["bash", "-c", spec.prompt]
 
 
+# How the final summary should read: the owner skims it in the run view, often without the code in mind.
+REPORT_STYLE = (
+    "Write the summary for the owner, who reads it at a glance and may not know the code: plain words, "
+    "at the level of what changed for them and what they should know or decide, not how the code does it. "
+    "Keep it short: at most 3 or 4 bullets under a heading, one sentence each. Leave out jargon, library "
+    "internals, file paths and numbers unless the owner needs them to act; if a detail matters, say why "
+    "in everyday terms."
+)
+
 SYSTEM_PROMPT = (
     "You are running unattended in a disposable, network-restricted sandbox managed by Kiln. "
     "Work in /workspace, a git repository already checked out on branch {branch}. Stay on this branch; "
@@ -443,7 +452,7 @@ SYSTEM_PROMPT = (
     "sections current as you work, so they survive context compaction and the next run. Don't edit the "
     "block Kiln writes. "
     "Finish with a short summary under these headings (skip empty ones): Done, Not done, Assumptions, "
-    "How to verify, Risks. "
+    "How to verify, Risks. " + REPORT_STYLE + " "
     "If you start a web server for the owner to preview, it must listen on 0.0.0.0 port {preview_port} "
     "and keep running in the background."
 )
