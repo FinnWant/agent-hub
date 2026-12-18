@@ -15,6 +15,7 @@ parent span is its parent agent's), should Kiln export traces later.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import time
@@ -44,13 +45,15 @@ class Missions:
         now = time.time()
         mission = self.db.get_row("missions", continues.mission_id) if continues and continues.mission_id else None
         if mission is None:
-            mission = {"id": _id(), "sandbox_id": run.sandbox_id, "goal": run.prompt[:20_000], "mode": "single",
+            mission = {"id": _id(), "sandbox_id": run.sandbox_id, "goal": run.prompt[:20_000],
+                       "mode": "team" if run.team else "single",
                        "state": "running", "account": run.account or "1", "created_at": now, "finished_at": None}
             self.db.insert_row("missions", mission)
         else:
             self.db.update_row("missions", mission["id"], state="running", finished_at=None)
         agent_id = _id()
-        self.db.insert_row("agents", {"id": agent_id, "mission_id": mission["id"], "parent_id": None, "role": "solo",
+        self.db.insert_row("agents", {"id": agent_id, "mission_id": mission["id"], "parent_id": None,
+                                      "role": "lead" if run.team else "solo",
                                       "run_id": run.id, "model": None, "state": "running", "created_at": now,
                                       "finished_at": None})
         brief = {"objective": run.prompt[:20_000],
@@ -65,6 +68,7 @@ class Missions:
         """The run ended: so did its agent and its task; the mission too, once no agent is left."""
         if not run.agent_id or not run.mission_id:
             return
+        self.end_helpers(run)
         now = time.time()
         self.db.update_row("agents", run.agent_id, state=run.state, finished_at=now,
                            **({"model": model[:80]} if model else {}))
@@ -76,6 +80,45 @@ class Missions:
                                    report=json.dumps(report), updated_at=now)
         if not any(a["state"] in ACTIVE_RUN_STATES for a in self.db.rows("agents", mission_id=run.mission_id)):
             self.db.update_row("missions", run.mission_id, state=run.state, finished_at=now)
+
+    # ---- helpers (team.py): subagents inside the run's process ----------------
+
+    @staticmethod
+    def helper_id(run_id: str, tool_id: str) -> str:
+        return "h" + hashlib.sha256(f"{run_id}/{tool_id}".encode()).hexdigest()[:11]
+
+    def helper_started(self, run: Run, tool_id: str, role: str, title: str, now: float) -> None:
+        """A helper the run's agent started: an agent of the mission, its parent the run's agent.
+        Its events are the run's, tagged with `parent` = tool_id."""
+        hid = self.helper_id(run.id, tool_id)
+        if not run.mission_id or self.db.get_row("agents", hid):
+            return
+        self.db.insert_row("agents", {"id": hid, "mission_id": run.mission_id, "parent_id": run.agent_id,
+                                      "role": role, "run_id": None, "model": None, "state": "running",
+                                      "created_at": now, "finished_at": None})
+        brief = {"objective": title[:2000], "tool_id": tool_id, "run": run.id}
+        self.db.insert_row("tasks", {"id": _id(), "mission_id": run.mission_id, "parent_id": None,
+                                     "title": _title(title) if title.strip() else role, "brief": json.dumps(brief),
+                                     "owner_agent": hid, "depends_on": "[]", "state": "running", "report": None,
+                                     "created_at": now, "updated_at": now})
+
+    def helper_finished(self, run: Run, tool_id: str, failed: bool) -> None:
+        hid = self.helper_id(run.id, tool_id)
+        if not self.db.get_row("agents", hid):
+            return
+        now = time.time()
+        state = "failed" if failed else "succeeded"
+        self.db.update_row("agents", hid, state=state, finished_at=now)
+        for task in self.db.rows("tasks", mission_id=run.mission_id, owner_agent=hid):
+            self.db.update_row("tasks", task["id"], state="failed" if failed else "done", updated_at=now)
+
+    def end_helpers(self, run: Run) -> None:
+        """The run ended: helpers still marked running ended with it."""
+        if not run.mission_id:
+            return
+        for a in self.db.rows("agents", mission_id=run.mission_id, parent_id=run.agent_id):
+            if a["state"] == "running" and a["run_id"] is None:
+                self.db.update_row("agents", a["id"], state="cancelled", finished_at=time.time())
 
     # ---- reading -------------------------------------------------------------
 
@@ -97,12 +140,17 @@ class Missions:
     def events(self, mission_id: str, after: float = 0.0, limit: int = 2000) -> list[dict[str, Any]]:
         """The mission's agents' events after time `after`, in time order, each with its agent."""
         out: list[dict[str, Any]] = []
-        for agent in self.db.rows("agents", mission_id=mission_id):
+        agents = self.db.rows("agents", mission_id=mission_id)
+        by_id = {a["id"]: a for a in agents}
+        for agent in agents:
             if not agent["run_id"]:
-                continue
+                continue  # a helper: its events are in its parent's run, tagged with `parent`
             for ev in self.db.run_events(agent["run_id"]):
-                if ev["ts"] > after:
-                    out.append({**ev, "run_id": agent["run_id"], "agent_id": agent["id"],
-                                "parent_id": agent["parent_id"], "role": agent["role"]})
+                if ev["ts"] <= after:
+                    continue
+                helper = by_id.get(self.helper_id(agent["run_id"], ev["parent"])) if ev.get("parent") else None
+                who = helper or agent
+                out.append({**ev, "run_id": agent["run_id"], "agent_id": who["id"],
+                            "parent_id": who["parent_id"], "role": who["role"]})
         out.sort(key=lambda e: (e["ts"], e["run_id"], e["seq"]))
         return out[:limit]

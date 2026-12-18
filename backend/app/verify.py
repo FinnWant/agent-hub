@@ -84,17 +84,19 @@ class Gate:
 
     def summary(self) -> str:
         return {"protected": "protected files were changed", "checks": "the checks fail",
-                "coverage": "changed code isn't covered by tests"}.get(self.step, "pass")
+                "coverage": "changed code isn't covered by tests",
+                "review": "the reviewer hasn't approved the current work"}.get(self.step, "pass")
 
 
 def gate_applies(run: Run) -> bool:
     from .quality import Quality
 
-    return bool(run.verify_cmd) or Quality.load(run.quality).gates
+    return bool(run.verify_cmd) or Quality.load(run.quality).gates or bool(run.team)
 
 
 async def run_gate(manager: RunManager, run: Run, phase: str, attempt: int | None = None) -> Gate:
-    """The quality gate, in order: protected files unchanged, the checks pass, changed lines covered.
+    """The quality gate, in order: protected files unchanged, the checks pass, changed lines covered,
+    and for a team, the reviewer approved the current work (gate 2, team.py).
     Stops at the first failure. Each step logs a "check" event and records a finding if it fails."""
     from . import quality
 
@@ -159,13 +161,27 @@ async def run_gate(manager: RunManager, run: Run, phase: str, attempt: int | Non
                 f"{cov.message}.\nAdd tests that exercise the code you added or changed (they must pass), "
                 "rather than removing code or excluding it from coverage."))
 
+    if run.team:
+        from .team import review_gate
+
+        t0 = time.monotonic()
+        try:
+            ok, problem, message = await asyncio.to_thread(review_gate, manager, run)
+        except BackendError as e:
+            ok, problem, message = False, "review_missing", f"Couldn't check the review: {e}"
+        event("review", ok, message.split("\n")[0], t0)
+        if not ok:
+            found(problem, "review", message)
+            return Gate(False, "review", message)
+
     return Gate(True, "", "")
 
 
 async def check_before_stop(manager: RunManager, run: Run, call: HookCall) -> HookReply | None:
     """Stop hook: the agent wants to finish. A failing gate sends it back, a few times at most."""
     attempts = manager.verify_attempts.get(run.id, run.verify_attempts or 0)
-    limit = config.settings.verify_max_repairs
+    # A team's review (gate 2) takes rounds of its own: ask for it, then act on it.
+    limit = config.settings.verify_max_repairs + (2 if run.team else 0)
     if attempts >= limit:
         if run.id not in manager.verify_gave_up:
             manager.verify_gave_up.add(run.id)

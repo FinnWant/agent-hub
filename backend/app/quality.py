@@ -65,6 +65,9 @@ KIND_TEXT = {
     "protected_changed": "a protected file was changed",
     "coverage_below_floor": "changed code wasn't covered by tests",
     "unverified_finish": "the agent finished but its work failed the gate",
+    "review_missing": "the lead tried to finish without a review",
+    "review_stale": "the work changed after the review",
+    "review_changes": "the reviewer asked for changes",
 }
 
 

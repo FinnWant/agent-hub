@@ -154,6 +154,11 @@ class Settings:
     run_max_turns_max: int = _int("RUN_MAX_TURNS_MAX", 500)
     run_max_events: int = _int("RUN_MAX_EVENTS", 20_000)  # per run; later output is dropped
     agent_model: str = os.getenv("AGENT_MODEL", "")  # empty = the CLI's default model
+    # Teams (team.py): the lead's model and effort ("" = the CLI's default), and the helpers' models.
+    team_lead_model: str = os.getenv("TEAM_LEAD_MODEL", "opus")
+    team_lead_effort: str = os.getenv("TEAM_LEAD_EFFORT", "")
+    team_scout_model: str = os.getenv("TEAM_SCOUT_MODEL", "haiku")
+    team_reviewer_model: str = os.getenv("TEAM_REVIEWER_MODEL", "sonnet")
     # "gateway" (default): agents get a per-run key, the token stays in the Claude gateway.
     # "direct": the token itself goes into the sandbox (only if the gateway doesn't work for you).
     claude_token_mode: str = os.getenv("CLAUDE_TOKEN_MODE", "gateway")

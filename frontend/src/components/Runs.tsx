@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { api, ApiError, runEventsUrl, type TaskQueue, type Run, type RunEvent, type RunState, type Sandbox, type SystemInfo } from "../lib/api";
 import { ago } from "../lib/format";
 import { navigate, useQuery, withQuery } from "../lib/router";
@@ -578,12 +578,13 @@ function RunView({ initial, onChange, onContinue, onRerun, canPr }: {
         {!active && run.report && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
+        <TeamStrip events={events} active={active} />
         <Timeline events={events} run={run} />
       </header>
       <LogBar prefs={prefs} update={updatePrefs} viewRef={viewRef} headRef={headRef} />
       <div className="run-log" ref={logRef} onScroll={onScroll} aria-live="polite"
         style={prefs.zoom !== 1 ? { zoom: prefs.zoom } : undefined}>
-        {events.map((e) => <EventLine key={e.seq} e={e} />)}
+        <LogEvents events={events} active={active} />
         {active && openRequests.map((r) => (
           <div key={r.id} className="ev"><RequestCard req={r} onDone={() => { reloadRequests(); refresh(); }} /></div>
         ))}
@@ -648,10 +649,21 @@ function CheckBadge({ passed, rounds }: { passed: boolean; rounds: number }) {
 
 type CheckEvent = Extract<RunEvent, { kind: "check" }>;
 
+const STEP_NAME: Record<string, [string, string]> = {
+  checks: ["Checks pass", "Checks fail"],
+  protected: ["Protected files unchanged", "Protected files changed"],
+  coverage: ["Changed lines covered", "Changed lines not covered"],
+  fast: ["Fast check passes", "Fast check fails"],
+  review: ["Reviewed and approved", "Review gate"],
+};
+
 function CheckLine({ e }: { e: CheckEvent }) {
   const [open, setOpen] = useState(!e.passed);
-  const when = e.phase === "final" ? "after the run" : `before finishing, round ${e.attempt ?? 1}`;
-  const result = e.passed ? "Checks pass" : e.timed_out ? "Checks took too long" : `Checks fail (exit ${e.exit_code ?? "?"})`;
+  const when = e.phase === "final" ? "after the run" : e.phase === "edit" ? `after editing ${e.file ?? "a file"}`
+    : `before finishing, round ${e.attempt ?? 1}`;
+  const [ok, bad] = STEP_NAME[e.step ?? "checks"] ?? STEP_NAME.checks;
+  const result = e.passed ? ok : e.timed_out ? `${bad} (took too long)`
+    : (e.step ?? "checks") === "checks" || e.step === "fast" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
   return (
     <div className={`ev ev-check ${e.passed ? "ev-check-pass" : "ev-check-fail"}`}>
       <button className="ev-check-head" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!e.text}>
@@ -660,6 +672,92 @@ function CheckLine({ e }: { e: CheckEvent }) {
         <span className="muted">{when} · {e.seconds.toFixed(1)} s</span>
       </button>
       {open && e.text && <pre>{e.text}</pre>}
+    </div>
+  );
+}
+
+type AgentEvent = Extract<RunEvent, { kind: "agent" }>;
+type AgentDone = Extract<RunEvent, { kind: "agent_done" }>;
+
+/** The log, with each helper's events folded under the call that started it. */
+function LogEvents({ events, active }: { events: RunEvent[]; active: boolean }) {
+  const { children, done } = useMemo(() => {
+    const children = new Map<string, RunEvent[]>();
+    const done = new Map<string, AgentDone>();
+    for (const e of events) {
+      if (e.parent) children.set(e.parent, [...(children.get(e.parent) ?? []), e]);
+      if (e.type === "log" && e.kind === "agent_done") done.set(e.id, e);
+    }
+    return { children, done };
+  }, [events]);
+  return (
+    <>
+      {events.map((e) => {
+        if (e.parent) return null;
+        if (e.type === "log" && e.kind === "agent_done") return null;
+        if (e.type === "log" && e.kind === "agent") {
+          return <HelperBlock key={e.seq} e={e} steps={children.get(e.id) ?? []} done={done.get(e.id)} active={active} />;
+        }
+        return <EventLine key={e.seq} e={e} />;
+      })}
+    </>
+  );
+}
+
+function roleLabel(role: string): string {
+  return role.split(":").pop() ?? role;
+}
+
+function HelperBlock({ e, steps, done, active }: { e: AgentEvent; steps: RunEvent[]; done?: AgentDone; active: boolean }) {
+  const [open, setOpen] = useState(false);
+  const state = done ? (done.is_error ? "failed" : "done") : active ? "running" : "stopped";
+  const tools = steps.filter((s) => s.type === "log" && s.kind === "tool").length;
+  return (
+    <div className={`ev ev-helper ev-helper-${state}`}>
+      <button className="ev-helper-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className={`ev-helper-caret ${open ? "open" : ""}`}><Icon name="chevron" size={12} /></span>
+        <span className="badge ev-helper-role">{roleLabel(e.role)}</span>
+        <span className="ev-helper-desc">{e.text || "(no description)"}</span>
+        <span className="muted mono ev-helper-meta">
+          {state === "running" ? <><span className="dot run-dot-running" /> working</> : state}
+          {tools > 0 && ` · ${tools} step${tools === 1 ? "" : "s"}`}
+        </span>
+      </button>
+      {open && (
+        <div className="ev-helper-body">
+          {steps.map((s) => <EventLine key={s.seq} e={s} />)}
+          {done && <div className={`ev ev-helper-return ${done.is_error ? "ev-out-error" : ""}`}><pre>{done.text}</pre></div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Lead → helpers, as a small tree above the log, once the lead has started any. */
+function TeamStrip({ events, active }: { events: RunEvent[]; active: boolean }) {
+  const helpers = useMemo(() => {
+    const done = new Set(events.flatMap((e) => (e.type === "log" && e.kind === "agent_done" ? [e.id] : [])));
+    const byRole = new Map<string, { total: number; running: number }>();
+    for (const e of events) {
+      if (e.type !== "log" || e.kind !== "agent") continue;
+      const r = byRole.get(roleLabel(e.role)) ?? { total: 0, running: 0 };
+      r.total += 1;
+      if (!done.has(e.id) && active) r.running += 1;
+      byRole.set(roleLabel(e.role), r);
+    }
+    return [...byRole.entries()];
+  }, [events, active]);
+  if (helpers.length === 0) return null;
+  return (
+    <div className="team-strip" aria-label="Helpers">
+      <span className="badge team-lead">lead</span>
+      <span className="muted" aria-hidden>→</span>
+      {helpers.map(([role, n]) => (
+        <span key={role} className={`badge team-helper ${n.running ? "team-helper-running" : ""}`}
+          title={n.running ? `${n.running} working now` : undefined}>
+          {role} ×{n.total}{n.running ? ` · ${n.running} working` : ""}
+        </span>
+      ))}
     </div>
   );
 }
@@ -702,6 +800,13 @@ function EventLine({ e }: { e: RunEvent }) {
       return (
         <div className="ev ev-checkpoint" title={e.files.join("\n")}>
           <span className="ev-cp-dot" aria-hidden /> {e.text}
+        </div>
+      );
+    case "review":
+      return (
+        <div className={`ev ev-review ${e.verdict === "approve" ? "ev-check-pass" : "ev-check-fail"}`}>
+          <strong>Review: {e.verdict === "approve" ? "approved" : e.verdict === "changes" ? "changes asked for" : "no verdict"}</strong>
+          {e.verdict !== "approve" && <pre>{e.text}</pre>}
         </div>
       );
     case "loop":

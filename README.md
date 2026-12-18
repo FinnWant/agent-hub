@@ -348,11 +348,37 @@ mission. Runs behave exactly as before. `GET /api/missions?sandbox_id=`, `GET
 /api/missions/{id}` (with its agents and tasks) and `GET /api/missions/{id}/events?after=<ts>`
 (its agents' logs merged in order, each event tagged with `agent_id` and `parent_id`).
 
+### Teams: a lead with helpers
+
+With **Lead with helpers** on (sandbox Settings), a run's agent is a lead (`TEAM_LEAD_MODEL`,
+default `opus`; `TEAM_LEAD_EFFORT` optional) that hands work to Claude Code subagents defined by
+Kiln's role cards:
+
+- **scout** (`TEAM_SCOUT_MODEL`, default `haiku`): read-only, one question about the code, tests
+  or logs, answered with file:line evidence. The reading happens in a cheap context and stays
+  there.
+- **reviewer** (`TEAM_REVIEWER_MODEL`, default `sonnet`): read-only, **gate 2**. It reviews the
+  run's diff against the request and ends with `VERDICT: approve` or `VERDICT: changes`.
+
+The lead writes the code itself, and delegation goes one level deep. When the reviewer returns,
+Kiln records its verdict with a fingerprint of the work at that moment. The Stop gate (after
+protected files, checks and coverage) wants an approving review of exactly the current work. No
+review, a review of older work, or one asking for changes sends the lead back (team runs get two
+extra rounds for this). After the run, a run without one isn't pushed. The run log folds each
+helper's steps under the call that started it, and the mission lists the helpers as agents with the
+lead as their parent.
+
+Role cards and skills are two Claude Code plugins Kiln writes into the sandbox root-owned, next to
+its hooks, and passes with `--plugin-dir`. Nothing lands in the repository, and the agent can't
+rewrite its own rules. `kiln` (every run) holds skills, which load on demand: `escalate` (when
+to ask the owner) and `acceptance-tests`. `kiln-team` (team runs) holds the cards and
+`delegate-brief`. Each run records the cards' `roles_version`, so evals can tell versions apart.
+
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
 is measured against the same baseline (`python3 evals/run_evals.py run --label baseline`;
-`--gates` turns the quality gates on, to compare against it). See
+`--gates` turns the quality gates on, `--team` makes runs a lead with helpers). See
 [evals/README.md](evals/README.md). `POST /api/sandboxes/{id}/clone` clones a sandbox's
 repository before its first run. The harness uses it to pin each task to a commit, and it's
 handy for browsing a repository's files before anything has run.

@@ -25,6 +25,7 @@ from typing import Any
 from . import config
 from .db import ACTIVE_RUN_STATES, Database, Run
 from .redact import Redactor
+from .team import ROLES_VERSION as TEAM_ROLES_VERSION
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -129,10 +130,11 @@ def default_hooks() -> list[HookHandler]:
 
     from .ledger import ledger_hook
     from .quality import quality_hooks
+    from .team import team_hooks
 
     # quality hooks before the owner's: an edit to a protected file is denied without asking anyone
-    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *quality_hooks(), *owner_hooks(),
-            ledger_hook()]
+    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *quality_hooks(), *team_hooks(),
+            *owner_hooks(), ledger_hook()]
 
 
 class RunManager:
@@ -293,7 +295,8 @@ class RunManager:
                       branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
                       built_on=built_on,
                       budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None,
-                      account=account, quality=sb.quality or None)
+                      account=account, quality=sb.quality or None, team=bool(sb.team) and runner == "claude-code",
+                      roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None)
             self.db.insert_run(run)
             self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
@@ -439,7 +442,8 @@ class RunManager:
         return RunSpec(run_id=run.id, container_id=sb.container_id or "", prompt=run.prompt, account=run.account or "1",
                        timeout=run.timeout, max_turns=run.max_turns, branch=run.branch or "",
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
-                       hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))})
+                       hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))},
+                       team=bool(run.team), start_sha=run.start_sha or "")
 
     async def _ledger(self, sb, run: Run) -> None:
         if run.runner == "claude-code":
@@ -730,6 +734,7 @@ class RunManager:
                                    built_on=run.built_on if run.start_mode == "on" else None)
                 if not sb.base_branch:
                     self.db.update_sandbox(sb, base_branch=base)
+                spec.start_sha = run.start_sha or ""
                 await self._ledger(sb, run)
                 if parent:
                     self._continue(spec, run, parent)
@@ -760,7 +765,7 @@ class RunManager:
             meter = asyncio.create_task(self._meter_loop(run, proc))
             poke = asyncio.Event()
             checkpoints = asyncio.create_task(self._checkpoint_loop(run, sb, poke))
-            watch = LoopWatch()
+            watches: dict[str | None, LoopWatch] = {}  # one loop breaker per agent: the lead and each helper
             try:
                 async with asyncio.timeout(limit) as clock:
                     self._timeouts[run.id] = clock
@@ -772,12 +777,22 @@ class RunManager:
                                 self.db.add_run_event(run.id, 0, 0, None, self._progress(run, proc))
                             continue
                         self.emit(run, event, self._progress(run, proc) if progress else None)
-                        if event.get("kind") == "tool":
+                        kind = event.get("kind")
+                        watch = watches.setdefault(event.get("parent"), LoopWatch())
+                        if kind == "tool":
                             watch.tool(event.get("name", ""), event.get("text", ""))
                             if event.get("name") in EDITS:
                                 poke.set()
-                        elif event.get("kind") == "tool_result" and (why := watch.result(bool(event.get("is_error")))):
+                        elif kind == "tool_result" and (why := watch.result(bool(event.get("is_error")))):
                             self._background(self._loop_tripped(run, proc, watch, why))
+                        elif kind == "agent":
+                            from .team import helper_started
+
+                            helper_started(self, run, event)
+                        elif kind == "agent_done":
+                            from .team import helper_finished
+
+                            helper_finished(self, run, event)
             except TimeoutError:
                 self._cancel_reason.setdefault(run.id, "timed_out")
                 self._sys(run, f"Time limit reached ({run.timeout // 60} min); stopping the agent")
