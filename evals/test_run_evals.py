@@ -73,3 +73,15 @@ def test_gates_have_a_default_for_python_tasks():
 def test_results_can_be_narrowed_to_a_kind():
     recs = scored(rec("t1", True), {**rec("t2", False), "kind": "multi-file"})
     assert [r["task"] for r in ev.of_kind(recs, ["multi-file"])] == ["t2"] and len(ev.of_kind(recs, None)) == 2
+
+
+def test_a_missions_cost_includes_its_builders():
+    class FakeKiln:
+        def call(self, method, path, body=None, timeout=60):
+            if path == "/runs/lead/mission":
+                return {"tasks": [{"state": "merged", "runs": ["b1", "b2"]}, {"state": "cancelled", "runs": []},
+                                  {"state": "merged", "runs": ["b3"]}]}
+            return {"cost_est": {"/runs/b1": 0.5, "/runs/b2": 0.25, "/runs/b3": None}[path]}
+
+    assert ev.mission_of(FakeKiln(), "lead") == {"tasks": {"merged": 2, "cancelled": 1}, "builders": 3,
+                                                 "builder_cost": 0.75}

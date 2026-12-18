@@ -558,6 +558,10 @@ class GitWorkspace:
             return "conflict", [f for f in out[i + 1:] if f.strip()]
         return word.lower(), " ".join(rest)
 
+    def is_clean(self, sb: Sandbox) -> bool:
+        return self._sh(sb, '[ -z "$(git status --porcelain)" ] && echo CLEAN || echo DIRTY',
+                        timeout=60).splitlines()[-1] == "CLEAN"
+
     def unmerge(self, sb: Sandbox, lead: Run, sha: str) -> None:
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise WorkspaceError("Bad commit")
@@ -722,6 +726,11 @@ class FakeWorkspace:
     def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
         self.merged = getattr(self, "merged", []) + [run.branch]
         return self.merge_result
+
+    clean = True
+
+    def is_clean(self, sb: Sandbox) -> bool:
+        return self.clean
 
     def unmerge(self, sb: Sandbox, lead: Run, sha: str) -> None:
         self.unmerged = getattr(self, "unmerged", []) + [sha]

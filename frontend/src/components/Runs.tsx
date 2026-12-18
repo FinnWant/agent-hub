@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { api, ApiError, runEventsUrl, type TaskQueue, type Run, type RunEvent, type RunState, type Sandbox, type SystemInfo } from "../lib/api";
+import { api, ApiError, runEventsUrl, type Mission, type MissionTask, type TaskQueue, type Run, type RunEvent, type RunState,
+  type Sandbox, type SystemInfo } from "../lib/api";
 import { ago } from "../lib/format";
 import { navigate, useQuery, withQuery } from "../lib/router";
 import { Icon, Kbd, useToast } from "./ui";
@@ -80,6 +81,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
         prompt: run.prompt,
         runner: run.runner,
         ...(run.built_on ? { build_on: run.built_on } : { fresh: true }),
+        ...(run.role === "lead" ? { mode: "mission" as const } : {}),
         timeout_minutes: Math.max(1, Math.round(run.timeout / 60)),
         max_turns: run.max_turns,
       }));
@@ -91,7 +93,13 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   const selected = picked ?? runs?.[0]?.id ?? null;
   const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch) ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
-  const current = runs?.find((r) => r.id === selected) ?? null;
+  // A mission's builders aren't in the list (they belong to their lead's run): fetch one when opened.
+  const [linked, setLinked] = useState<Run | null>(null);
+  useEffect(() => {
+    if (!selected || !runs || runs.some((r) => r.id === selected) || linked?.id === selected) return;
+    api.run(selected).then((r) => r.sandbox_id === sb.id && setLinked(r)).catch(() => {});
+  }, [selected, runs, linked, sb.id]);
+  const current = runs?.find((r) => r.id === selected) ?? (linked?.id === selected ? linked : null);
 
   return (
     <div className="runs">
@@ -115,7 +123,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
                 <span className="run-item-prompt">{r.prompt.split("\n")[0]}</span>
               </span>
               <span className="run-item-meta">
-                {STATE_LABEL[r.state]} · {ago(r.created_at)}
+                {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
                 {r.parent_run_id && ` · continues ${r.parent_run_id.slice(0, 6)}`}
                 {r.built_on && ` · builds on ${r.built_on.slice(0, 6)}`}
                 {r.verify && ` · checks ${r.verify === "passed" ? "pass" : "fail"}`}
@@ -129,9 +137,10 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
         {current ? (
           <RunView key={current.id} initial={current}
             onChange={(run) => setRuns((rs) => rs?.map((r) => (r.id === run.id ? run : r)) ?? rs)}
-            onContinue={active ? undefined : setContinuing}
-            onRerun={active || sb.state !== "running" ? undefined : rerun}
-            canPr={pushable} />
+            onContinue={active || current.role === "builder" ? undefined : setContinuing}
+            onRerun={active || sb.state !== "running" || current.role === "builder" ? undefined : rerun}
+            onOpen={setSelected}
+            canPr={pushable && current.role !== "builder"} />
         ) : (
           <div className="card empty" style={{ height: "100%", justifyContent: "center" }}>
             <h2>Give the agent a task</h2>
@@ -168,6 +177,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [advanced, setAdvanced] = useState(false);
   const [carryOn, setCarryOn] = useState(false);
   const [fresh, setFresh] = useState(false);
+  const [mode, setMode] = useState<"single" | "mission">("single");
   const base = sb.base_branch ?? "the base branch";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +208,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         prompt: prompt.trim(),
         ...limits,
         ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
+        ...(mode === "mission" && !continuing ? { mode } : {}),
       });
       setPrompt("");
       setFresh(false);
@@ -239,6 +250,25 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
           : continuing ? "What should the agent do next?"
           : sb.repo_url ? "e.g. Add a README section describing this project" : "Describe what the agent should build or change"}
         value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} disabled={!!blocked} />
+      {!queueing && !continuing && (
+        <div className="segmented compact composer-mode" role="radiogroup" aria-label="Who works on it">
+          <button type="button" role="radio" aria-checked={mode === "single"} onClick={() => setMode("single")}
+            title="One agent (with its helpers, if the sandbox's team setting is on)">
+            Single agent
+          </button>
+          <button type="button" role="radio" aria-checked={mode === "mission"} onClick={() => setMode("mission")}
+            title={`A lead plans the work and hands parts to up to ${agent?.team?.max_builders ?? 3} builders, each in its own worktree; Kiln merges their work once the checks pass`}>
+            Mission
+          </button>
+        </div>
+      )}
+      {!queueing && !continuing && mode === "mission" && (
+        <p className="composer-note">
+          A lead splits the work into tasks for up to {agent?.team?.max_builders ?? 3} builders working at once. Plans of
+          more than 3 tasks wait for your approval. Costs more than a single agent; use it for work with
+          independent parts.
+        </p>
+      )}
       {!queueing && !continuing && latestWork && (
         <div className="composer-builds">
           <span title={latestWork.prompt}>
@@ -390,11 +420,12 @@ function useRunEvents(runId: string, onDone: () => void) {
   return { events, conn };
 }
 
-function RunView({ initial, onChange, onContinue, onRerun, canPr }: {
+function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
   initial: Run;
   onChange: (run: Run) => void;
   onContinue?: (run: Run) => void;
   onRerun?: (run: Run) => Promise<void>;
+  onOpen?: (runId: string) => void;
   canPr: boolean;
 }) {
   const [run, setRun] = useState(initial);
@@ -567,6 +598,12 @@ function RunView({ initial, onChange, onContinue, onRerun, canPr }: {
             </button>
           )}
         </div>
+        {run.role === "builder" && run.lead_run_id && (
+          <p className="mission-builder-of">
+            Builder for task <strong className="mono">{run.task_id}</strong> of a mission, in <span className="mono">{run.workdir}</span>.{" "}
+            <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
+          </p>
+        )}
         <p className="run-prompt">{run.prompt}</p>
         <div className="run-meta mono">
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
@@ -579,6 +616,7 @@ function RunView({ initial, onChange, onContinue, onRerun, canPr }: {
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
         <TeamStrip events={events} active={active} />
+        {run.role === "lead" && <MissionPanel run={run} active={active} events={events} onOpen={onOpen} />}
         <Timeline events={events} run={run} />
       </header>
       <LogBar prefs={prefs} update={updatePrefs} viewRef={viewRef} headRef={headRef} />
@@ -655,12 +693,13 @@ const STEP_NAME: Record<string, [string, string]> = {
   coverage: ["Changed lines covered", "Changed lines not covered"],
   fast: ["Fast check passes", "Fast check fails"],
   review: ["Reviewed and approved", "Review gate"],
+  merge: ["Checks pass after the merge", "Checks fail after the merge: undone"],
 };
 
 function CheckLine({ e }: { e: CheckEvent }) {
   const [open, setOpen] = useState(!e.passed);
   const when = e.phase === "final" ? "after the run" : e.phase === "edit" ? `after editing ${e.file ?? "a file"}`
-    : `before finishing, round ${e.attempt ?? 1}`;
+    : e.phase === "merge" ? `merging ${e.task ?? "a task"}` : `before finishing, round ${e.attempt ?? 1}`;
   const [ok, bad] = STEP_NAME[e.step ?? "checks"] ?? STEP_NAME.checks;
   const result = e.passed ? ok : e.timed_out ? `${bad} (took too long)`
     : (e.step ?? "checks") === "checks" || e.step === "fast" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
@@ -734,6 +773,104 @@ function HelperBlock({ e, steps, done, active }: { e: AgentEvent; steps: RunEven
 }
 
 /** Lead → helpers, as a small tree above the log, once the lead has started any. */
+const TASK_STATE: Record<MissionTask["state"], string> = {
+  proposed: "awaiting approval",
+  planned: "planned",
+  running: "building",
+  done: "ready to merge",
+  failed: "failed",
+  conflict: "merge conflict",
+  gate_failed: "checks failed on merge",
+  merged: "merged",
+  cancelled: "cancelled",
+};
+
+/** A mission lead's task board, its builders, and the questions and decisions between them. */
+function MissionPanel({ run, active, events, onOpen }: {
+  run: Run;
+  active: boolean;
+  events: RunEvent[];
+  onOpen?: (runId: string) => void;
+}) {
+  const [mission, setMission] = useState<Mission | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const missionEvents = events.filter((e) => e.type === "log" && e.kind === "mission").length;
+  useEffect(() => {
+    let live = true;
+    const load = () => api.mission(run.id).then((m) => live && setMission(m)).catch(() => {});
+    load();
+    if (!active) return () => { live = false; };
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 4000);
+    return () => { live = false; clearInterval(t); };
+  }, [run.id, active, missionEvents]);
+  if (!mission) return null;
+  const talk = mission.log.filter((l) => l.kind === "question" || l.kind === "answer" || l.kind === "decision");
+  const merged = mission.tasks.filter((t) => t.state === "merged").length;
+  const building = mission.tasks.filter((t) => t.state === "running").length;
+  return (
+    <section className="mission" aria-label="Mission">
+      <div className="mission-head">
+        <strong>Mission</strong>
+        <span className="muted">
+          {mission.tasks.length === 0 ? (active ? "the lead is planning" : "no tasks were planned")
+            : `${merged}/${mission.tasks.length} tasks merged${building ? ` · ${building} building` : ""}`}
+        </span>
+        {mission.plan_request && <span className="badge badge-creating">plan awaits your approval</span>}
+      </div>
+      {mission.tasks.length > 0 && (
+        <ul className="mission-tasks">
+          {mission.tasks.map((t) => (
+            <li key={t.key} className={`mission-task mission-task-${t.state}`}>
+              <button type="button" className="mission-task-row" aria-expanded={open === t.key}
+                onClick={() => setOpen((o) => (o === t.key ? null : t.key))}>
+                <span className="mono mission-key">{t.key}</span>
+                <span className="mission-title">{t.title}</span>
+                {t.depends_on.length > 0 && <span className="muted mission-deps">after {t.depends_on.join(", ")}</span>}
+                <span className={`mission-state mission-state-${t.state}`}>{TASK_STATE[t.state]}</span>
+              </button>
+              {open === t.key && (
+                <div className="mission-task-detail">
+                  <p>{t.spec.objective}</p>
+                  <p className="mono muted">owns {t.spec.owns.join(", ")}
+                    {t.spec.contracts.length > 0 && ` · contracts ${t.spec.contracts.join(", ")}`}
+                    {t.spec.acceptance_tests.length > 0 && ` · tests ${t.spec.acceptance_tests.join(", ")}`}</p>
+                  {t.report && <p><strong>Report:</strong> {t.report.summary}</p>}
+                  {t.builder && (
+                    <p className="mission-builder">
+                      <button type="button" className="link-button" onClick={() => onOpen?.(t.builder!.id)}>
+                        Open the builder's run
+                      </button>
+                      <span className="mono muted"> {t.builder.id} · {STATE_LABEL[t.builder.state]}
+                        {t.builder.verify && ` · checks ${t.builder.verify === "passed" ? "pass" : "fail"}`}
+                        {t.builder.cost_est != null && ` · ≈$${t.builder.cost_est.toFixed(2)}`}
+                        {t.runs.length > 1 && ` · attempt ${t.runs.length}`}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {talk.length > 0 && (
+        <details className="mission-talk">
+          <summary>Questions and decisions ({talk.filter((l) => l.kind !== "answer").length})</summary>
+          <ul>
+            {talk.map((l) => (
+              <li key={l.id}>
+                <span className="mono mission-key">
+                  {l.kind === "question" ? `Q-${l.n} · ${l.task}` : l.kind === "decision" ? `D-${l.n}` : `↳ Q-${l.ref}`}
+                </span>{" "}
+                {l.text}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
 function TeamStrip({ events, active }: { events: RunEvent[]; active: boolean }) {
   const helpers = useMemo(() => {
     const done = new Set(events.flatMap((e) => (e.type === "log" && e.kind === "agent_done" ? [e.id] : [])));
@@ -789,7 +926,7 @@ function EventLine({ e }: { e: RunEvent }) {
         <div className="ev ev-request">
           <Icon name="inbox" size={14} />
           <span>
-            <strong>{e.request_kind === "question" ? "Asked you" : e.request_kind === "budget" ? "Over budget" : "Wants your OK"}:</strong>{" "}
+            <strong>{e.request_kind === "question" ? "Asked you" : e.request_kind === "budget" ? "Over budget" : e.request_kind === "plan" ? "Plan for your approval" : "Wants your OK"}:</strong>{" "}
             {e.title}
           </span>
         </div>
@@ -811,6 +948,8 @@ function EventLine({ e }: { e: RunEvent }) {
       );
     case "loop":
       return <div className="ev ev-loop"><Icon name="refresh" size={14} /> {e.text}</div>;
+    case "mission":
+      return <div className="ev ev-mission">{e.task && <span className="mono mission-key">{e.task}</span>} {e.text}</div>;
     case "user":
       return (
         <div className="ev ev-user">

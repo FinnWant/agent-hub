@@ -46,7 +46,7 @@ class Missions:
         mission = self.db.get_row("missions", continues.mission_id) if continues and continues.mission_id else None
         if mission is None:
             mission = {"id": _id(), "sandbox_id": run.sandbox_id, "goal": run.prompt[:20_000],
-                       "mode": "team" if run.team else "single",
+                       "mode": "mission" if run.role == "lead" else "team" if run.team else "single",
                        "state": "running", "account": run.account or "1", "created_at": now, "finished_at": None}
             self.db.insert_row("missions", mission)
         else:
@@ -75,6 +75,8 @@ class Missions:
         report = {"run": run.id, "state": run.state, "checks": run.verify, "commit": run.commit_sha,
                   "branch": run.branch, "error": run.error}
         for task in self.db.rows("tasks", mission_id=run.mission_id, owner_agent=run.agent_id):
+            if run.role == "builder":
+                break  # a mission task: its state is the orchestrator's
             if task["state"] in ("pending", "running"):
                 self.db.update_row("tasks", task["id"], state=TASK_STATE.get(run.state, "failed"),
                                    report=json.dumps(report), updated_at=now)

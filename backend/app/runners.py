@@ -61,7 +61,6 @@ class RunSpec:
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
     role: str = ""       # a mission's lead or builder (orchestrator.py); "" otherwise
     workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
-    brief: str = ""      # a builder's system prompt addition: its task (orchestrator.py)
 
 
 @dataclass
@@ -232,6 +231,7 @@ class DetachedProcess:
         self.outcome = Outcome(extra=dict(extra or {}))
         self.stream: Any = None
         self._cancelled = False
+        self.keep_open: Any = None  # callable: True while the agent's input must stay open
 
     def state(self) -> dict[str, Any]:
         return {**self.outcome.extra, "offset": self.offset}
@@ -299,6 +299,8 @@ class DetachedProcess:
     async def _maybe_close(self) -> None:
         """Interactive agents read until their input closes: close it once they are idle and
         every message sent to them has been seen."""
+        if self.keep_open is not None and self.keep_open():
+            return  # a mission's lead waits for its builders (orchestrator.py)
         if self.runner.interactive and not self.outcome.extra.get("input_closed") \
                 and self.runner.should_close(self.outcome):
             self.outcome.extra["input_closed"] = True
@@ -594,9 +596,9 @@ class ClaudeCodeRunner(ExecRunner):
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt += lead_prompt(spec.start_sha)
             if spec.role == "lead":
-                from .orchestrator import MISSION_PROMPT
+                from .orchestrator import mission_prompt
 
-                prompt += MISSION_PROMPT
+                prompt += mission_prompt()
             if s.team_lead_model:
                 argv += ["--model", s.team_lead_model]
             if s.team_lead_effort:
@@ -624,7 +626,8 @@ class ClaudeCodeRunner(ExecRunner):
         from .hooks import run_reply_dir
 
         return {"KILN_RUN_DIR": run_dir(spec.run_id), "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
-                "KILN_ASK_WAIT": str(config.settings.ask_wait)}
+                "KILN_ASK_WAIT": str(config.settings.ask_wait),
+                "KILN_TOOL_WAIT": str(config.settings.verify_timeout + 120)}
 
     def parse(self, stream_no: int, line: str, outcome: Outcome) -> list[dict[str, Any]]:
         if stream_no == 2 or not line.startswith("{"):

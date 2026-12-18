@@ -88,6 +88,11 @@ export interface Run {
   roles_version: string | null;
   mission_id: string | null;
   agent_id: string | null;
+  /** In a mission (a lead with builders): its role, and a builder's lead, task and worktree. */
+  role: "lead" | "builder" | null;
+  lead_run_id: string | null;
+  task_id: string | null;
+  workdir: string | null;
   runner: string;
   prompt: string;
   state: RunState;
@@ -159,7 +164,7 @@ export interface OwnerRequest {
   run_id: string;
   sandbox_id: string;
   sandbox_name: string | null;
-  kind: "approval" | "question" | "budget" | "stuck";
+  kind: "approval" | "question" | "budget" | "stuck" | "plan";
   state: "pending" | "answered" | "expired" | "closed";
   title: string;
   body: string;
@@ -169,6 +174,43 @@ export interface OwnerRequest {
   answered_at: number | null;
   deadline: number | null;
   data: { spent?: number; budget?: number; tool?: string; rule?: string };
+}
+
+export type TaskState = "proposed" | "planned" | "running" | "done" | "failed" | "conflict" | "gate_failed"
+  | "merged" | "cancelled";
+
+export interface MissionTask {
+  key: string;
+  title: string;
+  state: TaskState;
+  spec: { objective: string; owns: string[]; contracts: string[]; acceptance_tests: string[]; done_when: string[];
+    out_of_scope: string[] };
+  depends_on: string[];
+  runs: string[];
+  report: { summary: string; files_changed: string[]; tests: string; assumptions: string[];
+    open_questions: string[]; risks: string[] } | null;
+  builder: { id: string; state: RunState; verify: string | null; branch: string | null; cost_est: number | null } | null;
+  updated_at: number;
+}
+
+export interface MissionLogEntry {
+  id: number;
+  kind: "question" | "answer" | "decision" | "note" | "message" | "event";
+  n: number | null;
+  task: string | null;
+  author: string;
+  text: string;
+  ref: number | null;
+  created_at: number;
+}
+
+/** A mission lead's tasks, builders and log (orchestrator.py). */
+export interface Mission {
+  lead: string;
+  tasks: MissionTask[];
+  log: MissionLogEntry[];
+  plan_request: string | null;
+  limits: { builders: number; tasks: number; plan_gate: number };
 }
 
 export interface RunReport {
@@ -207,8 +249,8 @@ export interface RunUsage {
 export type RunEvent = { seq: number; ts: number; /** Set on a helper's events: the tool call that started it. */ parent?: string } & (
   | { type: "log"; kind: "text" | "tool" | "tool_result" | "system" | "stderr" | "stdout" | "result" | "error" | "user";
       text: string; name?: string; is_error?: boolean }
-  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit"; passed: boolean;
-      step?: "checks" | "protected" | "coverage" | "fast" | "review";
+  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit" | "merge"; passed: boolean;
+      step?: "checks" | "protected" | "coverage" | "fast" | "review" | "merge"; task?: string;
       exit_code?: number | null; timed_out?: boolean; seconds: number; attempt?: number; file?: string;
       percent?: number | null }
   /** A helper (subagent) the lead started, and its return. */
@@ -221,6 +263,8 @@ export type RunEvent = { seq: number; ts: number; /** Set on a helper's events: 
   | { type: "log"; kind: "answer"; request: string; state: "answered" | "expired"; text: string }
   | { type: "log"; kind: "checkpoint"; n: number; sha: string; files: string[]; text: string }
   | { type: "log"; kind: "loop"; text: string }
+  /** Something in a mission: a plan, a builder starting or ending, a question, a merge. */
+  | { type: "log"; kind: "mission"; text: string; task?: string; run?: string; plan?: boolean }
   | { type: "status"; state: RunState }
   | { type: "cost"; cost_usd: number | null; turns: number | null; duration_ms: number | null }
   | { type: "done"; state: RunState; error: string | null; commit: string | null; branch: string; pushed: boolean }
@@ -330,7 +374,8 @@ export interface SystemInfo {
     /** Claude accounts with a token on the server, e.g. ["1", "2"]. */
     claude_accounts: string[];
     /** Team runs: the models of the lead and its helpers. */
-    team: { lead: string | null; scout: string; reviewer: string; roles_version: string };
+    team: { lead: string | null; scout: string; reviewer: string; roles_version: string; builder: string;
+      max_builders: number };
     github_token: boolean;
     model: string | null;
     run_timeout_default: number;
@@ -458,9 +503,10 @@ export const api = {
   findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
   runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
-    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string }) =>
+    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission" }) =>
     request<Run>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`, body),
   run: (id: string) => request<Run>("GET", `/runs/${encodeURIComponent(id)}`),
+  mission: (runId: string) => request<Mission>("GET", `/runs/${encodeURIComponent(runId)}/mission`),
   openPr: (id: string, draft = false) => request<Run>("POST", `/runs/${encodeURIComponent(id)}/pr`, { draft }),
   checkout: (id: string, branch: string) =>
     request<{ branch: string }>("POST", `/sandboxes/${encodeURIComponent(id)}/checkout`, { branch }),

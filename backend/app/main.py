@@ -268,7 +268,8 @@ def system(_: Admin, svc: Svc) -> dict:
                   "github_token": bool(s.github_token) or s.demo_mode,
                   "model": s.agent_model or None,
                   "team": {"lead": s.team_lead_model or None, "scout": s.team_scout_model,
-                           "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION},
+                           "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,
+                           "builder": s.team_builder_model, "max_builders": s.mission_max_builders},
                   "run_timeout_default": s.run_timeout_default,
                   "run_timeout_max": s.run_timeout_max,
                   "run_max_turns_default": s.run_max_turns_default},
@@ -686,6 +687,7 @@ class StartRun(BaseModel):
     continue_from: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # a finished run's id
     fresh: bool = False  # start from the base branch, not from the latest run's work
     build_on: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # start from this run's work
+    mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission: a lead with builders
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
@@ -699,7 +701,8 @@ async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request,
     run = await asyncio.to_thread(
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
-        ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on)
+        ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
+        mission=body.mode == "mission")
     runs.launch(run)
     return run_out(run)
 
@@ -807,6 +810,16 @@ def mission_events(mission_id: str, _: Admin, runs: Runs, after: float = Query(0
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str, _: Admin, runs: Runs) -> dict:
     return run_out(runs.get(run_id))
+
+
+@app.get("/api/runs/{run_id}/mission")
+def run_mission(run_id: str, _: Admin, runs: Runs) -> dict:
+    """A mission lead's tasks, builders and log (orchestrator.py); a builder's: its lead's."""
+    run = runs.get(run_id)
+    lead = runs.get(run.lead_run_id) if run.lead_run_id else run
+    if lead.role != "lead":
+        raise HTTPException(404, "Not a mission run")
+    return runs.orchestrator.view(lead)
 
 
 @app.get("/api/runs/{run_id}/log")

@@ -129,12 +129,14 @@ def default_hooks() -> list[HookHandler]:
     from .verify import stop_handler
 
     from .ledger import ledger_hook
+    from .orchestrator import mission_hooks
     from .quality import quality_hooks
     from .team import team_hooks
 
-    # quality hooks before the owner's: an edit to a protected file is denied without asking anyone
-    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *quality_hooks(), *team_hooks(),
-            *owner_hooks(), ledger_hook()]
+    # quality and mission hooks before the owner's: an edit to a protected file, or to one another
+    # builder owns, is denied without asking anyone
+    return [HookHandler("PreCompact", mark_compaction), stop_handler(), *quality_hooks(), *mission_hooks(),
+            *team_hooks(), *owner_hooks(), ledger_hook()]
 
 
 class RunManager:
@@ -168,8 +170,11 @@ class RunManager:
         from .accounts import Lanes
         from .missions import Missions
 
+        from .orchestrator import Orchestrator
+
         self.missions = Missions(db)
         self.lanes = Lanes(self)
+        self.orchestrator = Orchestrator(self)
 
     # ---- queries -------------------------------------------------------------
 
@@ -238,11 +243,12 @@ class RunManager:
 
     def create(self, *, sandbox_id: str, prompt: str, runner: str, timeout: int | None,
                max_turns: int | None, ip: str, continue_from: str | None = None,
-               fresh: bool = False, build_on: str | None = None) -> Run:
+               fresh: bool = False, build_on: str | None = None, mission: bool = False) -> Run:
         """Validate and record a run. Call `launch(run)` from the event loop afterwards.
         `continue_from`: a finished run of this sandbox whose branch (and agent session) the new
         run picks up. Otherwise the run starts from `build_on` (a run of this sandbox) or, unless
-        `fresh`, from the latest run's work (latest_work); else from the base branch."""
+        `fresh`, from the latest run's work (latest_work); else from the base branch.
+        `mission`: the agent leads a mission (orchestrator.py): it may plan tasks for builders."""
         s = config.settings
         built_on = None
         if continue_from is None and build_on is not None:
@@ -263,6 +269,8 @@ class RunManager:
                 raise InvalidTransition("That run never got as far as its branch, so there's nothing to continue")
             if parent.runner != runner:
                 raise InvalidTransition("A run can only be continued by the same agent")
+        if mission and runner != "claude-code":
+            raise InvalidTransition("Only Claude Code can lead a mission")
         sb = self.sandboxes.get(sandbox_id)
         if sb.state != "running" or not sb.container_id:
             raise InvalidTransition("Start the sandbox first")
@@ -295,8 +303,10 @@ class RunManager:
                       branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
                       built_on=built_on,
                       budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None,
-                      account=account, quality=sb.quality or None, team=bool(sb.team) and runner == "claude-code",
-                      roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None)
+                      account=account, quality=sb.quality or None,
+                      team=(bool(sb.team) or mission) and runner == "claude-code",
+                      roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None,
+                      role="lead" if mission else None)
             self.db.insert_run(run)
             self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
@@ -443,7 +453,8 @@ class RunManager:
                        timeout=run.timeout, max_turns=run.max_turns, branch=run.branch or "",
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
                        hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))},
-                       team=bool(run.team), start_sha=run.start_sha or "")
+                       team=bool(run.team), start_sha=run.start_sha or "", role=run.role or "",
+                       workdir=run.workdir or "")
 
     def _share_hooks(self, run: Run, spec: RunSpec) -> None:
         """A sandbox has one hook settings file for all its agents (hooks.py), so a run that
@@ -466,7 +477,7 @@ class RunManager:
         spec.hook_matchers = {e: m for e, ms in matchers.items() if (m := merge_matchers(ms))}
 
     async def _ledger(self, sb, run: Run) -> None:
-        if run.runner == "claude-code":
+        if run.runner == "claude-code" and run.role != "builder":  # a builder's notes are its report
             from .ledger import refresh_quietly
 
             await refresh_quietly(self, self.sandboxes.get(sb.id), run)
@@ -748,12 +759,19 @@ class RunManager:
             if resume is None:
                 parent = self.db.get_run(run.parent_run_id) if run.parent_run_id else None
                 on = self.db.get_run(run.built_on) if run.built_on else None
-                base = await asyncio.to_thread(self.workspace.prepare, sb, run, lambda t: self._sys(run, t),
-                                               parent.branch if parent else None, on.branch if on else None)
+                lead = self.db.get_run(run.lead_run_id) if run.lead_run_id else None
+                if run.role == "builder":
+                    if lead is None:
+                        raise WorkspaceError("The builder's lead run is gone")
+                    base = await asyncio.to_thread(self.workspace.prepare_worktree, sb, lead, run,
+                                                   lambda t: self._sys(run, t))
+                else:
+                    base = await asyncio.to_thread(self.workspace.prepare, sb, run, lambda t: self._sys(run, t),
+                                                   parent.branch if parent else None, on.branch if on else None)
                 self.db.update_run(run, base_branch=base, start_mode=run.start_mode, start_sha=run.start_sha,
                                    prev_head=run.prev_head,
                                    built_on=run.built_on if run.start_mode == "on" else None)
-                if not sb.base_branch:
+                if not sb.base_branch and run.role != "builder":
                     self.db.update_sandbox(sb, base_branch=base)
                 spec.start_sha = run.start_sha or ""
                 await self._ledger(sb, run)
@@ -780,13 +798,16 @@ class RunManager:
                     raise
                 self._sys(run, "Kiln restarted; following the agent again")
             self._procs[run.id] = proc
+            if run.role == "lead" and hasattr(proc, "keep_open"):
+                proc.keep_open = lambda: self.orchestrator.keep_open(run.id)
             if resume is None and hasattr(proc, "state"):  # where to re-attach from, before any output
                 self.db.update_run(run, runner_state=json.dumps(self._progress(run, proc)))
             if run.id in self._cancel_reason:
                 await proc.cancel()
             meter = asyncio.create_task(self._meter_loop(run, proc))
             poke = asyncio.Event()
-            checkpoints = asyncio.create_task(self._checkpoint_loop(run, sb, poke))
+            if run.role != "builder":  # checkpoints snapshot /workspace, not a worktree
+                checkpoints = asyncio.create_task(self._checkpoint_loop(run, sb, poke))
             watches: dict[str | None, LoopWatch] = {}  # one loop breaker per agent: the lead and each helper
             try:
                 async with asyncio.timeout(limit) as clock:
@@ -849,6 +870,8 @@ class RunManager:
             self.owner.close_for_run(run.id)
             self._paused.pop(run.id, None)
             self._budget_warned.discard(run.id)
+            if run.role == "lead":
+                await self.orchestrator.lead_finished(run)
             release = getattr(self.runners.get(run.runner), "release", None)
             if release:
                 try:
@@ -873,12 +896,12 @@ class RunManager:
                 commit = fin.commit_sha if fin.changed else None
                 if not fin.changed:
                     self._sys(run, "No changes were made")
-                    if hasattr(self.workspace, "restore"):
+                    if hasattr(self.workspace, "restore") and run.role != "builder":
                         await asyncio.to_thread(self.workspace.restore, sb, run, lambda t: self._sys(run, t))
                 elif state == "succeeded" and run.verify == "failed":
                     if sb.allow_push:
                         self._sys(run, "Not pushed: the checks fail")
-                elif state == "succeeded":
+                elif state == "succeeded" and run.role != "builder":  # the lead merges a builder's work
                     pushed = await asyncio.to_thread(self.workspace.push, sb, run, lambda t: self._sys(run, t))
             except (WorkspaceError, SandboxError) as e:
                 self._sys(run, f"Couldn't save the agent's work: {e}")
@@ -902,7 +925,7 @@ class RunManager:
         self.db.update_run(run, state=state)
         self.emit(run, {"type": "done", "state": state, "error": error, "commit": commit,
                         "branch": run.branch, "pushed": pushed})
-        if self.on_finished:
+        if self.on_finished and run.role != "builder":
             try:
                 self.on_finished(run, sb.name)
             except Exception:  # noqa: BLE001
@@ -911,8 +934,11 @@ class RunManager:
             from .usage import RunUsage
 
             fresh = self.db.get_run(run.id) or run
-            await self.lanes.run_ended(fresh)
+            if run.role != "builder":
+                await self.lanes.run_ended(fresh)
             self.missions.finish_run(fresh, RunUsage.load(fresh.usage).model or None)
+            if run.role == "builder":
+                await self.orchestrator.run_finished(fresh)
         except Exception:  # noqa: BLE001  (the run itself is done and recorded)
             log.exception("recording the end of run %s's agent failed", run.id)
         self.db.audit("system", "run.finish", run.sandbox_id, ok=state == "succeeded",
@@ -923,6 +949,8 @@ class RunManager:
         self._dropped.discard(run.id)
         self.verify_attempts.pop(run.id, None)
         self.verify_gave_up.discard(run.id)
+        if run.role == "builder":
+            return
         try:
             await self.queue.after_run(run)
         except Exception:  # noqa: BLE001  (the run itself is done and recorded)

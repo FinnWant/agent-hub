@@ -80,6 +80,19 @@ q=$1; shift
 """
 
 
+# kiln <command> [args]: a mission agent's tools (orchestrator.py). Same channel again: the working
+# directory and the arguments, NUL-separated, go to Kiln as a "KilnTool" call; Kiln prints the
+# result (exit 2 with the reason on stderr if it can't).
+KILN_SCRIPT = r"""#!/bin/bash
+if [ -z "$KILN_RUN_DIR" ] || [ -z "$KILN_REPLY_DIR" ]; then
+  echo "kiln only works inside a Kiln agent run" >&2; exit 69
+fi
+[ $# -gt 0 ] || set -- help
+printf '%s\0' "$PWD" "$@" |
+  /usr/local/lib/kiln/kiln-hook "$KILN_RUN_DIR" "$KILN_REPLY_DIR" KilnTool "${KILN_TOOL_WAIT:-600}"
+"""
+
+
 @dataclass
 class HookReply:
     """What a waiting hook returns to Claude Code: exit code 0 with JSON on stdout (e.g. a
@@ -140,6 +153,7 @@ def provision_entries(run_dir: str, run_id: str, hooks: dict[str, int],
         ("usr/local/lib/kiln", None, 0o755),
         ("usr/local/lib/kiln/kiln-hook", HOOK_SCRIPT.encode(), 0o755),
         ("usr/local/bin/kiln-ask", ASK_SCRIPT.encode(), 0o755),
+        ("usr/local/bin/kiln", KILN_SCRIPT.encode(), 0o755),
         ("var/lib/kiln", None, 0o755),
         ("var/lib/kiln/replies", None, 0o755),
         (run_reply_dir(run_id).lstrip("/"), None, 0o755),
