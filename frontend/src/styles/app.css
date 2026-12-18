@@ -176,6 +176,7 @@ a.row:focus-visible {
 }
 
 .main {
+  position: relative; /* anchors absolute children (.sr-only labels) inside the scroll area */
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -3278,7 +3279,11 @@ body.is-resizing {
 }
 
 .sr-only {
+  /* Pinned to the top of its container: left where it sits in a long scrolled page, a hidden label
+     made the whole page taller and gave it a second scroll bar onto blank space. */
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;
