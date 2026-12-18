@@ -162,6 +162,9 @@ class Settings:
     # Missions (orchestrator.py): builders' model, how many at once, how many tasks a plan may have
     # and from how many tasks the owner approves the plan first.
     team_builder_model: str = os.getenv("TEAM_BUILDER_MODEL", "sonnet")
+    # A mission's lead runs while its builders do: planning, builders, merges and a final review all
+    # count against one clock, so it gets more time than a single run.
+    mission_timeout_default: int = _int("MISSION_TIMEOUT_DEFAULT", 2 * 60 * 60)
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)

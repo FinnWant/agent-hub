@@ -298,7 +298,8 @@ class RunManager:
                 raise InvalidTransition(f"Run {active.id} is still {active.state} in this sandbox")
             rid = secrets.token_hex(6)
             run = Run(id=rid, sandbox_id=sandbox_id, runner=runner, prompt=prompt,
-                      timeout=min(timeout or s.run_timeout_default, s.run_timeout_max),
+                      timeout=min(timeout or (s.mission_timeout_default if mission else s.run_timeout_default),
+                                  s.run_timeout_max),
                       max_turns=min(max_turns or s.run_max_turns_default, s.run_max_turns_max),
                       branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
                       built_on=built_on,
@@ -607,6 +608,12 @@ class RunManager:
             since = 0.0
         self._paused[run.id] = (count, since)
 
+    def time_left(self, run_id: str) -> float | None:
+        """Seconds before the run's time limit (pauses included), or None when it isn't running."""
+        clock = self._timeouts.get(run_id)
+        when = clock.when() if clock is not None else None
+        return None if when is None else max(0.0, when - asyncio.get_running_loop().time())
+
     # ---- usage and budget -----------------------------------------------------
 
     def _gateway_for(self, run: Run, proc: RunProcess | None):
@@ -753,6 +760,7 @@ class RunManager:
         proc: RunProcess | None = None
         meter: asyncio.Task | None = None
         checkpoints: asyncio.Task | None = None
+        clock_watch: asyncio.Task | None = None
         try:
             if run.id in self._cancel_reason:
                 raise asyncio.CancelledError
@@ -812,6 +820,8 @@ class RunManager:
             try:
                 async with asyncio.timeout(limit) as clock:
                     self._timeouts[run.id] = clock
+                    if run.role == "lead":  # once the clock exists: it reads the time left from it
+                        clock_watch = asyncio.create_task(self.orchestrator.watch_clock(run))
                     async for event in proc.events():
                         progress = event.pop("_progress", False)
                         if event.get("type") == "hook":
@@ -861,6 +871,8 @@ class RunManager:
             error = f"Internal error: {e}"
         finally:
             self._timeouts.pop(run.id, None)
+            if clock_watch is not None:
+                clock_watch.cancel()
             if checkpoints is not None:
                 checkpoints.cancel()
             if meter is not None:

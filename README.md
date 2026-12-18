@@ -403,6 +403,13 @@ also plan and delegate, using the `kiln` command Kiln installs in the sandbox:
    passes on their questions. It can't finish with tasks done but unmerged, and its final gate
    includes a review of the merged result.
 
+The whole mission runs on the lead's time limit: its own work, the builders, the merges and the
+final review. So a mission defaults to `MISSION_TIMEOUT_DEFAULT` (2 hours) instead of the single
+run's 30 minutes; a limit you set in the run composer still wins. A builder's limit is capped at the
+lead's time left less a few minutes for merging it, and `kiln delegate` refuses once too little is
+left for a builder to finish. With about a fifth of the time left (at least 10 minutes), Kiln tells
+the lead to merge what's done and stop starting builders; `kiln tasks` shows the time left.
+
 The lead's answers (`kiln answer Q-1 ...`) and decisions (`kiln decide ...`) are kept as D-n in
 the mission log. Builders started later get the decisions in force in their brief. The run page
 of a mission's lead shows the task board, links to each builder's run, and the questions and

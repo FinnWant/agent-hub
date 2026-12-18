@@ -59,6 +59,10 @@ FINAL = ("merged", "cancelled")
 MAX_FILE = 256 * 1024
 MAX_TEXT = 4000
 NAGS = 3  # times a stop is sent back for a missing report or unmerged tasks
+WRAP_UP = 8 * 60       # what a lead keeps back after a builder's limit: merging, checks, the final review
+MIN_BUILDER = 10 * 60  # less than this for a builder isn't worth starting one
+WARN_SHARE = 0.2       # the lead hears its time is running out with this share left (at least WARN_MIN)
+WARN_MIN = 10 * 60
 
 LIST_FIELDS = ("done_when", "out_of_scope")
 PATH_FIELDS = ("owns", "contracts", "acceptance_tests")
@@ -67,6 +71,11 @@ REPORT_LISTS = ("files_changed", "assumptions", "open_questions", "risks")
 
 class PlanError(ValueError):
     pass
+
+
+def mins(seconds: float) -> str:
+    m = max(0, round(seconds / 60))
+    return f"{m} minute{'' if m == 1 else 's'}"
 
 
 class ToolError(Exception):
@@ -108,6 +117,10 @@ do it yourself, first run `kiln note "Doing this myself: <one sentence on why>"`
 4. `kiln merge T1` for each finished task. On a conflict or failing checks Kiln undoes the merge;
    `kiln retry T1 "what to do differently"` starts the task again from your current branch.
 5. Once every task is merged or cancelled, have your reviewer review the merged result, then finish.
+
+The whole mission (your work, the builders, merges and the final review) has one time limit:
+`kiln tasks` shows what's left, and Kiln warns you when it's running out. A builder must finish
+and be merged before it, so delegate early and merge each task as soon as it's done.
 
 Also: `kiln tasks`, `kiln decide "..."` (a decision every builder gets and must follow),
 `kiln message T1 "..."`, `kiln cancel T1`, `kiln note "..."`, `kiln log`, `kiln help`.
@@ -587,10 +600,19 @@ class Orchestrator:
         spec = task["spec"]
         q = Quality.load(lead.quality)
         q.protected = list(dict.fromkeys(q.protected + spec.get("contracts", []) + spec.get("acceptance_tests", [])))
+        timeout = min(lead.timeout, s.run_timeout_default)
+        left = self.m.time_left(lead.id)
+        if left is not None:  # a builder that would outlive its lead is cancelled with it, its work unmerged
+            room = int(left - WRAP_UP)
+            if room < MIN_BUILDER:
+                raise ToolError(f"Only {mins(left)} left before this mission's time limit: not enough for a builder "
+                                f"to finish and be merged. Merge what's done, make small fixes yourself, or "
+                                f"`kiln cancel {task['key']}`, then finish.")
+            timeout = min(timeout, room)
         rid = secrets.token_hex(6)
         run = Run(id=rid, sandbox_id=lead.sandbox_id, runner=lead.runner,
                   prompt=render_brief(spec, self.db.mission_log(lead.id, "decision"), note),
-                  timeout=min(lead.timeout, s.run_timeout_default), max_turns=lead.max_turns,
+                  timeout=timeout, max_turns=lead.max_turns,
                   branch=f"agent/{rid}", verify_cmd=lead.verify_cmd, approval_rules=lead.approval_rules,
                   account=lead.account, quality=q.dump(), team=True, roles_version=ROLES_VERSION,
                   role="builder", lead_run_id=lead.id, task_id=task["key"], workdir=f"{WT_ROOT}/{rid}",
@@ -617,6 +639,8 @@ class Orchestrator:
             run = t["runs"][-1] if t["runs"] else None
             deps = f" after {', '.join(t['depends_on'])}" if t["depends_on"] else ""
             lines.append(f"{t['key']:<6} {t['state']:<11} {t['title']}{deps}" + (f" (run {run})" if run else ""))
+        if (left := self.m.time_left(lead.id)) is not None:
+            lines.append(f"Time left in this mission: {mins(left)}.")
         return "\n".join(lines)
 
     def log_text(self, lead: Run, limit: int = 60) -> str:
@@ -887,6 +911,34 @@ class Orchestrator:
         self.event(lead, text, task=key, run=run.id)
         if lead.active:
             await self.tell(lead, f"[Kiln] {text}")
+
+    async def watch_clock(self, lead: Run) -> None:
+        """Tells the lead once when its time is running out, so it merges what's done in time."""
+        warn = max(WARN_MIN, lead.timeout * WARN_SHARE)
+        while True:
+            left = self.m.time_left(lead.id)
+            if left is None:
+                return
+            if left > warn:
+                await asyncio.sleep(min(60.0, left - warn))  # pauses push the limit back: look again
+                continue
+            tasks = self.tasks(lead)
+            done = [t["key"] for t in tasks if t["state"] == "done"]
+            running = [t["key"] for t in tasks if t["state"] == "running"]
+            waiting = [t["key"] for t in tasks if t["state"] in ("planned", "proposed")]
+            parts = [f"About {mins(left)} left before this mission's time limit; at the limit Kiln stops you "
+                     "and your builders, and unmerged work stays unmerged."]
+            if done:
+                parts.append(f"Merge what's finished now: {', '.join(done)} (`kiln merge`).")
+            if running:
+                parts.append(f"Still building: {', '.join(running)}; merge each as soon as it's done, or "
+                             "`kiln cancel` it if it can't make it.")
+            if waiting:
+                parts.append(f"Don't start {', '.join(waiting)}: cancel it, or do it yourself if it's small.")
+            parts.append("Leave time for the reviewer's look at the merged result.")
+            self.event(lead, " ".join(parts))
+            await self.tell(lead, "[Kiln] " + " ".join(parts))
+            return
 
     async def lead_finished(self, lead: Run) -> None:
         """The lead ended: its builders end too."""
