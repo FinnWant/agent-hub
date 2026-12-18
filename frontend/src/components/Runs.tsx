@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { api, ApiError, runEventsUrl, type Mission, type MissionTask, type TaskQueue, type Run, type RunEvent, type RunState,
+import { api, ApiError, type Mission, type MissionTask, type TaskQueue, type Run, type RunEvent, type RunState,
   type Sandbox, type SystemInfo } from "../lib/api";
 import { ago } from "../lib/format";
 import { navigate, useQuery, withQuery } from "../lib/router";
@@ -8,9 +8,10 @@ import { RequestCard, usePendingRequests } from "./Requests";
 import { LedgerButton, ReportCard, Timeline } from "./RunExtras";
 import { Prose } from "./Prose";
 import { LogBar, useLogPrefs } from "./LogLayout";
+import { useRunEvents } from "../lib/useRunEvents";
+import { AgentMap } from "./AgentMap";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 
-const MAX_EVENTS = 5000; // cap the in-browser buffer
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
 
@@ -136,7 +137,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
       </aside>
       <section className="runs-main">
         {current ? (
-          <RunView key={current.id} initial={current}
+          <RunView key={current.id} initial={current} system={system}
             onChange={(run) => setRuns((rs) => rs?.map((r) => (r.id === run.id ? run : r)) ?? rs)}
             onContinue={active || current.role === "builder" ? undefined : setContinuing}
             onRerun={active || sb.state !== "running" || current.role === "builder" ? undefined : rerun}
@@ -374,55 +375,9 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
 
 /* ---------------------------------------------------------------- Live run */
 
-function useRunEvents(runId: string, onDone: () => void) {
-  const [events, setEvents] = useState<RunEvent[]>([]);
-  const [conn, setConn] = useState<"connecting" | "live" | "closed">("connecting");
-  const lastSeq = useRef(-1);
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
-
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let stopped = false;
-    let retry = 0;
-    let timer = 0;
-    const connect = () => {
-      setConn("connecting");
-      ws = new WebSocket(runEventsUrl(runId));
-      ws.onopen = () => {
-        retry = 0;
-        setConn("live");
-      };
-      ws.onmessage = (e) => {
-        const batch: RunEvent[] = (JSON.parse(e.data).events ?? []).filter((ev: RunEvent) => ev.seq > lastSeq.current);
-        if (!batch.length) return;
-        lastSeq.current = batch[batch.length - 1].seq;
-        setEvents((prev) => {
-          const next = prev.concat(batch);
-          return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
-        });
-        if (batch.some((ev) => ev.type === "done" || ev.type === "status")) doneRef.current();
-      };
-      ws.onclose = (e) => {
-        setConn("closed");
-        if (stopped || e.code === 1000 || e.code === 4404) return;
-        if (e.code === 4401) return; // logged out; the app shows the login screen on the next request
-        timer = window.setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
-      };
-    };
-    connect();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      ws?.close();
-    };
-  }, [runId]);
-
-  return { events, conn };
-}
-
-function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
+function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system }: {
   initial: Run;
+  system: SystemInfo | null;
   onChange: (run: Run) => void;
   onContinue?: (run: Run) => void;
   onRerun?: (run: Run) => Promise<void>;
@@ -621,7 +576,8 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
         <Timeline events={events} run={run} />
       </header>
       <LogBar prefs={prefs} update={updatePrefs} viewRef={viewRef} headRef={headRef} />
-      <div className="run-log" ref={logRef} onScroll={onScroll} aria-live="polite"
+      {prefs.view === "agents" && <AgentMap run={run} events={events} active={active} system={system} onOpen={onOpen} />}
+      <div className="run-log" ref={logRef} onScroll={onScroll} aria-live="polite" hidden={prefs.view !== "log"}
         style={prefs.zoom !== 1 ? { zoom: prefs.zoom } : undefined}>
         <LogEvents events={events} active={active} />
         {active && openRequests.map((r) => (
@@ -635,7 +591,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
         ))}
         {active && <div className="ev ev-pending"><span className="dot run-dot-running" /> working…</div>}
       </div>
-      {!follow && (
+      {!follow && prefs.view === "log" && (
         <button className="btn btn-sm jump" onClick={() => setFollow(true)}>Jump to latest <Icon name="arrowDown" size={14} /></button>
       )}
       {active && run.runner === "claude-code" && (

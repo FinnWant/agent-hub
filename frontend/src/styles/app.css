@@ -2959,11 +2959,496 @@ a.row:hover {
   flex: 1;
 }
 
-.log-bar-label {
+.log-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: var(--space-1);
+  margin-left: calc(-1 * var(--space-2));
+}
+
+.log-tab {
+  position: relative;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
   font: 500 var(--text-xs) var(--font-mono);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.log-tab:hover {
+  color: var(--text-secondary);
+}
+
+.log-tab[aria-selected="true"] {
+  color: var(--text-primary);
+}
+
+.log-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.log-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.run-log[hidden] {
+  display: none;
+}
+
+/* ---- Agent map (AgentMap.tsx): the run's agents as a live tree */
+.amap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-inset);
+}
+
+.amap-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-6) var(--space-4);
+}
+
+.amap-tree,
+.amap-tree ul {
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.amap-sizer {
+  width: max-content;
+  margin: 0 auto;
+}
+
+.amap-tree {
+  width: max-content; /* its natural size: AgentMap scales it down to fit, or it scrolls */
+}
+
+.amap-tree ul {
+  position: relative;
+  padding-top: 22px;
+}
+
+.amap-tree li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22px 8px 0;
+}
+
+/* Connectors: each child draws its half of the bar above it and a drop to itself. */
+.amap-tree li::before,
+.amap-tree li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 22px;
+  border-top: 1px solid var(--border-strong);
+}
+
+.amap-tree li::after {
+  right: auto;
+  left: 50%;
+  border-left: 1px solid var(--border-strong);
+}
+
+.amap-tree li:only-child {
+  padding-top: 0;
+}
+
+.amap-tree li:only-child::before,
+.amap-tree li:only-child::after,
+.amap-tree > li::before,
+.amap-tree > li::after {
+  display: none;
+}
+
+.amap-tree li:first-child::before,
+.amap-tree li:last-child::after {
+  border: 0;
+}
+
+.amap-tree li:last-child::before {
+  border-right: 1px solid var(--border-strong);
+  border-radius: 0 8px 0 0;
+}
+
+.amap-tree li:first-child::after {
+  border-radius: 8px 0 0 0;
+}
+
+.amap-tree ul::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 22px;
+  border-left: 1px solid var(--border-strong);
+}
+
+.amap-tree > li > ul::before {
+  height: 22px;
+}
+
+.amap-leadrow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(var(--side-w), 1fr) auto minmax(var(--side-w), 1fr);
+  column-gap: 32px;
+  align-items: start;
+  width: 100%;
+  --side-w: 200px;
+}
+
+/* The line from the lead down to its builders runs behind the lead's card. */
+.amap-leadrow::after {
+  content: "";
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  left: 50%;
+  border-left: 1px solid var(--border-strong);
+}
+
+.amap-leadrow > .anode {
+  position: relative;
+  z-index: 1;
+}
+
+.amap-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  justify-self: start;
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--border-strong);
+}
+
+.amap-side::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  left: -33px;
+  width: 32px;
+  border-top: 1px solid var(--border-strong);
+}
+
+.amap-side .anode {
+  width: 184px;
+}
+
+.anode {
+  --glow: var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 220px;
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  animation: anode-in 0.35s ease-out;
+  transition: border-color 0.3s, opacity 0.3s;
+}
+
+button.anode {
+  cursor: pointer;
+}
+
+button.anode:hover {
+  border-color: var(--border-strong);
+}
+
+button.anode:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.anode.is-small {
+  width: 184px;
+  padding: var(--space-2) var(--space-3);
+}
+
+.anode-lead {
+  width: 248px;
+  border-color: var(--border-accent);
+}
+
+.anode-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.anode-head strong {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.anode-model {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.anode-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-idle);
+}
+
+.anode-sub {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.anode-what {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.anode-what.is-faint {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.anode-what code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--text-primary);
+}
+
+/* Working: a soft glow that breathes. Writing code: brighter, and the file in the accent colour.
+   Reviewing: the same in blue. */
+.anode.is-working,
+.anode.is-writing,
+.anode.is-reviewing {
+  border-color: var(--glow);
+  animation: anode-in 0.35s ease-out, anode-glow 2.4s ease-in-out infinite;
+}
+
+.anode.is-working .anode-dot,
+.anode.is-writing .anode-dot,
+.anode.is-reviewing .anode-dot {
+  background: var(--glow);
+  box-shadow: 0 0 8px var(--glow);
+}
+
+.anode.is-writing {
+  animation: anode-in 0.35s ease-out, anode-glow-strong 1.6s ease-in-out infinite;
+}
+
+.anode.is-writing .anode-what code {
+  color: var(--text-accent);
+}
+
+.anode.is-reviewing {
+  --glow: var(--status-info);
+}
+
+.anode.is-waiting .anode-dot {
+  background: var(--status-warning);
+}
+
+.anode.is-done .anode-dot {
+  background: var(--status-success);
+}
+
+.anode.is-failed .anode-dot {
+  background: var(--status-danger);
+}
+
+.anode.is-done,
+.anode.is-failed {
+  opacity: 0.75;
+}
+
+.anode.is-leaving {
+  animation: anode-out 3.5s ease-in forwards;
+}
+
+@keyframes anode-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+}
+
+@keyframes anode-out {
+  0%,
+  40% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes anode-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--glow) 35%, transparent), 0 0 14px -4px var(--glow);
+  }
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--glow) 55%, transparent), 0 0 26px -2px var(--glow);
+  }
+}
+
+@keyframes anode-glow-strong {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px var(--glow), 0 0 20px -2px var(--glow);
+  }
+  50% {
+    box-shadow: 0 0 0 2px var(--glow), 0 0 36px 2px var(--glow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anode,
+  .anode.is-working,
+  .anode.is-writing,
+  .anode.is-reviewing {
+    animation: none;
+    box-shadow: 0 0 18px -4px var(--glow);
+  }
+
+  .anode.is-leaving {
+    animation: none;
+    opacity: 0.4;
+  }
+}
+
+/* Phones: the tree becomes an indented list, top to bottom. */
+@media (max-width: 760px) {
+  .amap-scroll {
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .amap-tree,
+  .amap-tree ul {
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  .amap-sizer,
+  .amap-tree {
+    width: auto;
+  }
+
+  .amap-tree ul {
+    margin-left: var(--space-3);
+    padding: 0 0 0 var(--space-3);
+    border-left: 1px solid var(--border-strong);
+  }
+
+  .amap-tree li,
+  .amap-tree li:only-child {
+    align-items: stretch;
+    padding: var(--space-2) 0 0;
+  }
+
+  .amap-tree li::before,
+  .amap-tree li::after,
+  .amap-tree ul::before,
+  .amap-side::before,
+  .amap-leadrow::after {
+    display: none;
+  }
+
+  .amap-leadrow {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .amap-leadrow > span {
+    display: none;
+  }
+
+  .amap-side {
+    margin-left: var(--space-3);
+    padding-left: var(--space-3);
+  }
+
+  .anode,
+  .anode.is-small,
+  .anode-lead,
+  .amap-side .anode {
+    width: 100%;
+  }
+
+  .amap-legend {
+    margin-left: 0;
+  }
+}
+
+.amap-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.amap-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.amap-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--space-2);
+  border-radius: 50%;
+}
+
+.amap-legend .k-work {
+  background: var(--accent);
+  opacity: 0.6;
+}
+
+.amap-legend .k-write {
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.amap-legend .k-review {
+  background: var(--status-info);
 }
 
 .log-bar-tools {
@@ -3040,7 +3525,8 @@ body.is-resizing {
     position: static;
   }
 
-  .run-log {
+  .run-log,
+  .amap {
     flex: none;
     height: max(320px, 70vh);
     height: max(320px, 70dvh);
@@ -3063,6 +3549,7 @@ body.is-resizing {
     padding-bottom: env(safe-area-inset-bottom);
   }
 
+  .run-view.is-log-max .amap,
   .run-view.is-log-max .run-log {
     flex: 1;
     height: auto;
