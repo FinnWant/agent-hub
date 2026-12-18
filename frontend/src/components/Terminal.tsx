@@ -210,9 +210,9 @@ export default function Terminal({ sandboxId, running }: { sandboxId: string; ru
       <div className="term-bar">
         <span className={`dot ${dotClass}`} aria-hidden />
         <span>{label}</span>
-        <span className="mono">agent@/workspace</span>
+        <span className="mono term-path">agent@/workspace</span>
         <span className="spacer" />
-        <span className="mono" aria-label="Terminal size">{size[0]}×{size[1]}</span>
+        <span className="mono term-size" aria-label="Terminal size">{size[0]}×{size[1]}</span>
         <button className="btn btn-ghost btn-sm" title={`Copy the selection (${IS_MAC ? "⌘C" : "Ctrl+Shift+C"})`}
           onMouseDown={(e) => e.preventDefault() /* keep the selection */}
           onClick={async () => {
