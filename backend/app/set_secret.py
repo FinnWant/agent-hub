@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from .set_password import DEFAULT_ENV, set_key
+from .set_password import DEFAULT_ENV, set_key, write_env
 
 SECRETS = {
     "claude": ("CLAUDE_CODE_OAUTH_TOKEN", "Claude token (output of `claude setup-token`)"),
@@ -24,14 +24,6 @@ SECRETS = {
                                              "to the other subscription)"),
     "github": ("GITHUB_TOKEN", "GitHub fine-grained token (Contents: read and write, selected repos)"),
 }
-
-
-def write_env(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    tmp.replace(path)
 
 
 def main(argv: list[str]) -> int:
