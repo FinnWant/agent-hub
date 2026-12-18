@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Checkpoint, type Run, type RunEvent } from "../lib/api";
+import { Prose } from "./Prose";
 import { Dialog, Icon, useToast } from "./ui";
 
 /* ---------------------------------------------------------------- Timeline */
@@ -129,15 +130,15 @@ export function ReportCard({ run, onChange, onContinue }: {
         {facts.map((t) => <span key={t} className="mono">{t}</span>)}
       </div>
       {sections.length > 0 ? (
-        <dl className="report-sections">
+        <div className="report-sections">
           {sections.map((k) => (
-            <div key={k} className={`report-section report-${k.replace(/ /g, "-").toLowerCase()}`}>
-              <dt>{k}</dt>
-              <dd>{rep.sections[k]}</dd>
-            </div>
+            <section key={k} className={`report-section report-${k.replace(/ /g, "-").toLowerCase()}`}>
+              <h4>{k}</h4>
+              <Prose text={rep.sections[k] ?? ""} />
+            </section>
           ))}
-        </dl>
-      ) : rep.summary ? <p className="report-summary">{rep.summary}</p> : null}
+        </div>
+      ) : rep.summary ? <Prose className="report-summary" text={rep.summary} /> : null}
       {checkpoints.length > 0 && (
         <details className="report-checkpoints">
           <summary>

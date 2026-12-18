@@ -6,6 +6,7 @@ import { navigate, useQuery, withQuery } from "../lib/router";
 import { Icon, Kbd, useToast } from "./ui";
 import { RequestCard, usePendingRequests } from "./Requests";
 import { LedgerButton, ReportCard, Timeline } from "./RunExtras";
+import { Prose } from "./Prose";
 import { LogBar, useLogPrefs } from "./LogLayout";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 
@@ -547,7 +548,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
   }, [prefs.max, updatePrefs]);
 
   return (
-    <div ref={viewRef} className={`card run-view ${prefs.max ? "is-log-max" : ""}`}
+    <div ref={viewRef} className={`card run-view ${prefs.max ? "is-log-max" : ""} ${!active && run.report ? "has-report" : ""}`}
       style={prefs.head != null ? ({ "--head-max": `${prefs.head}px` } as CSSProperties) : undefined}>
       <header className="run-head" ref={headRef}>
         <div className="run-head-top">
@@ -604,7 +605,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr }: {
             <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
           </p>
         )}
-        <p className="run-prompt">{run.prompt}</p>
+        <RunPrompt text={run.prompt} />
         <div className="run-meta mono">
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
           {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}
@@ -916,9 +917,9 @@ function EventLine({ e }: { e: RunEvent }) {
   }
   switch (e.kind) {
     case "text":
-      return <div className="ev ev-text">{e.text}</div>;
+      return <Prose className="ev ev-text" text={e.text} />;
     case "result":
-      return <div className="ev ev-result">{e.text}</div>;
+      return <Prose className="ev ev-result" text={e.text} />;
     case "check":
       return <CheckLine e={e} />;
     case "request":
@@ -987,4 +988,20 @@ function EventLine({ e }: { e: RunEvent }) {
     default:
       return <div className="ev ev-system">{e.text}</div>;
   }
+}
+
+/** The run's prompt: the first few lines, with the rest a click away (no scroll box inside the header). */
+function RunPrompt({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.split("\n").length > 3 || text.length > 320;
+  return (
+    <div className={`run-prompt ${long && !open ? "is-clamped" : ""}`}>
+      <Prose text={text} />
+      {long && (
+        <button type="button" className="link-button run-prompt-toggle" onClick={() => setOpen((o) => !o)}>
+          {open ? "Show less" : "Show the whole prompt"}
+        </button>
+      )}
+    </div>
+  );
 }
