@@ -191,6 +191,11 @@ class Settings:
     # other account (accounts.py).
     claude_code_oauth_token_2: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN_2", "")
     github_token: str = os.getenv("GITHUB_TOKEN", "")
+    # Or a GitHub App (preferred; python -m app.set_github_app): Kiln makes a token per clone, push
+    # or pull request, for that one repository, expiring within an hour (github_auth.py).
+    # GITHUB_APP_KEY is the app's private key, base64 of the .pem, on one line.
+    github_app_id: str = os.getenv("GITHUB_APP_ID", "")
+    github_app_key: str = os.getenv("GITHUB_APP_KEY", "")
 
     # Built web UI (frontend/dist); served at / when present.
     frontend_dir: Path = Path(os.getenv("FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend" / "dist")))

@@ -191,9 +191,10 @@ If you haven't yet:
   - in the Tailscale admin console, allow this server's ports in the ACL grant:
     "tcp:443" (HTTPS) or "tcp:$PORT" (plain HTTP), plus "tcp:8200-8299" for previews.
   - for agent runs, store the Claude token (run: claude setup-token) and, to push
-    branches, a fine-grained GitHub token:
+    branches, a GitHub App (README: GitHub App) or a fine-grained GitHub token:
        cd $APP_DIR/backend && sudo -u $SERVICE_USER ../.venv/bin/python -m app.set_secret claude
-       cd $APP_DIR/backend && sudo -u $SERVICE_USER ../.venv/bin/python -m app.set_secret github
+       cd $APP_DIR/backend && sudo -u $SERVICE_USER ../.venv/bin/python -m app.set_github_app <app-id> < key.pem
+       (or: cd $APP_DIR/backend && sudo -u $SERVICE_USER ../.venv/bin/python -m app.set_secret github)
        sudo systemctl restart agent-hub
 Checks: bash deploy/smoke-test.sh (API) and bash deploy/integration-test.sh (Docker).
 EOF

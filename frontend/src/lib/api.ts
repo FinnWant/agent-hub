@@ -420,7 +420,10 @@ export interface SystemInfo {
     /** Team runs: the models of the lead and its helpers. */
     team: { lead: string | null; scout: string; reviewer: string; roles_version: string; builder: string;
       max_builders: number };
+    /** Whether any GitHub access (an app or a token) is set up. */
     github_token: boolean;
+    /** How Kiln reaches GitHub: an app (a token per repository and step) or one fine-grained token. */
+    github?: { mode: "app" | "token" | null; app_id: string | null };
     model: string | null;
     run_timeout_default: number;
     mission_timeout_default?: number;

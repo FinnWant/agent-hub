@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, W
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import __version__, auth, config
+from . import __version__, auth, config, github_auth
 from .capacity import disk_usage, mem_available, mem_total
 from .config import format_size, parse_size
 from .db import ACTIVE_RUN_STATES, Database, Sandbox
@@ -267,7 +267,8 @@ def system(_: Admin, svc: Svc) -> dict:
         # Only whether credentials exist, never their values.
         "agent": {"claude_token": bool(s.claude_tokens) or s.demo_mode,
                   "claude_accounts": sorted(s.claude_tokens) or (["1"] if s.demo_mode else []),
-                  "github_token": bool(s.github_token) or s.demo_mode,
+                  "github_token": github_auth.configured() or s.demo_mode,
+                  "github": github_auth.status() if not s.demo_mode else {"mode": "token", "app_id": None},
                   "model": s.agent_model or None,
                   "team": {"lead": s.team_lead_model or None, "scout": s.team_scout_model,
                            "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,

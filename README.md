@@ -90,7 +90,7 @@ claude setup-token        # on any machine signed in to your Claude subscription
 cd /opt/agent-hub/backend
 sudo -u agenthub ../.venv/bin/python -m app.set_secret claude    # paste it (input is hidden)
 sudo -u agenthub ../.venv/bin/python -m app.set_secret claude2   # optional: a second subscription
-sudo -u agenthub ../.venv/bin/python -m app.set_secret github    # optional, to push branches
+sudo -u agenthub ../.venv/bin/python -m app.set_secret github    # optional, to push branches (or a GitHub App, below)
 sudo systemctl restart agent-hub
 ```
 
@@ -101,13 +101,47 @@ sudo systemctl restart agent-hub
 - **A second Claude account (optional):** sign in to the other subscription, run
   `claude setup-token` there and store it with `set_secret claude2`. See
   [Two accounts](#two-claude-accounts) for how Kiln uses it.
-- **GitHub:** create a *fine-grained* token at GitHub → Settings → Developer settings, with
+- **GitHub:** either a GitHub App (recommended, below) or a fine-grained token. For the token,
+  create a *fine-grained* token at GitHub → Settings → Developer settings, with
   **only the repositories** agents may work on and **Contents: read and write**. Leave
   **Workflows** off, so agent branches can't change GitHub Actions workflows (and keep
   `on: push` workflows in those repositories limited to protected branches). Turn on branch
   protection for `main` in those repositories as a second line of defence. Pushing is off per
   sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** button, also
   give it **Pull requests: read and write**.
+
+### GitHub App (recommended)
+
+With a GitHub App, Kiln holds no long-lived GitHub token. For each clone, push or pull request
+it asks GitHub for a token that works for **that one repository**, with only the permission that
+step needs (read, write, or pull requests), and that **expires within an hour**. Agent pushes
+and pull requests show as the app's bot, so you can approve them under branch protection.
+
+Put agent repositories in their own GitHub organization (a free one is fine) and install the
+app on **all repositories** of that organization: new repositories are then covered at once, with
+nothing to add, and your other repositories stay out of reach.
+
+1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**. Any name (e.g.
+   `kiln-agent`) and homepage URL; turn **Webhook** off.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**
+   (Metadata: Read-only is added by GitHub). Leave everything else, Workflows and Administration
+   included, at No access. "Only on this account" for where it can be installed.
+3. Create it, note the **App ID**, and under Private keys click **Generate a private key**
+   (a `.pem` file downloads).
+4. Install it (the app's page → Install App) on your agent organization, **All repositories**.
+5. On the server, give Kiln the ID and key, then delete the `.pem`:
+
+```bash
+cd /opt/agent-hub/backend
+sudo -u agenthub ../.venv/bin/python -m app.set_github_app 1234567 < ~/kiln-agent.private-key.pem
+sudo systemctl restart agent-hub
+```
+
+The key is read from standard input, so Kiln's account never needs to read your files. The
+command checks the ID and key with GitHub before saving, and warns about permissions Kiln
+doesn't use. `--check` tests the saved app; `--clear` removes it. With the app set, Kiln uses it
+instead of `GITHUB_TOKEN` (clear the token with `set_secret github --clear`). Suspending or
+uninstalling the app on GitHub cuts Kiln off at once.
 
 ## Web UI
 
@@ -553,7 +587,8 @@ the monitor stops every running sandbox and notifies you. The Kiln service itsel
 **Credentials** — secrets live only in a mode-600 `.env`; the API reports only whether they
 are set. Neither token enters a sandbox: the Claude token stays in the Claude gateway, and
 clone and push run on the host. Both are redacted from stored and streamed logs (including
-URL-encoded and base64 forms). GitHub access is scoped to selected repositories; only
+URL-encoded and base64 forms). GitHub access is scoped to selected repositories (with a GitHub App,
+each token to one repository and one step, for at most an hour); only
 `agent/<run-id>` branches are pushed, never `main`/`master`, never forced, and only when you
 enable it per sandbox.
 

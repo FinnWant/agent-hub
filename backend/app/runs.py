@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any
 
-from . import config
+from . import config, github_auth
 from .db import ACTIVE_RUN_STATES, Database, Run
 from .redact import Redactor
 from .team import ROLES_VERSION as TEAM_ROLES_VERSION
@@ -359,8 +359,9 @@ class RunManager:
             if not run.pushed:
                 if sb.state != "running" or not sb.container_id:
                     raise InvalidTransition("Start the sandbox first, so the branch can be pushed")
-                if not config.settings.github_token:
-                    raise GitHubError("No GitHub token is set on the server (python -m app.set_secret github)")
+                if not github_auth.configured():
+                    raise GitHubError("No GitHub access is set up on the server (a GitHub App: "
+                                      "python -m app.set_github_app, or a token: python -m app.set_secret github)")
                 if not self.workspace.push(sb, run, lambda t: self._sys(run, t), explicit=True):
                     raise GitHubError("The branch couldn't be pushed")
                 self.db.update_run(run, pushed=True)

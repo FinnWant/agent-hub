@@ -1,4 +1,4 @@
-"""Opening a pull request for a run's branch, with the GitHub token held on the server.
+"""Opening a pull request for a run's branch, with the GitHub credential held on the server.
 
 Only the REST call to create (or find) the pull request lives here; the branch itself is pushed by
 workspace.push, which never touches anything but `agent/<run-id>`.
@@ -13,7 +13,7 @@ import urllib.request
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from . import config
+from . import github_auth
 from .db import Run
 
 API = "https://api.github.com"
@@ -33,11 +33,11 @@ def repo_slug(url: str) -> tuple[str, str]:
     return m.group(1), m.group(2)
 
 
-def request(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-    """One GitHub REST call. Kept as a module function so tests can replace it."""
-    token = config.settings.github_token
+def request(method: str, path: str, body: dict[str, Any] | None = None, *, token: str | None = None) -> Any:
+    """One GitHub REST call with `token`. Kept as a module function so tests can replace it."""
     if not token:
-        raise GitHubError("No GitHub token is set on the server (python -m app.set_secret github)")
+        raise GitHubError("No GitHub access is set up on the server (a GitHub App: python -m app.set_github_app, "
+                          "or a token: python -m app.set_secret github)")
     req = urllib.request.Request(
         API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -98,12 +98,17 @@ def open_pull_request(repo_url: str, run: Run, draft: bool = False) -> str:
         raise GitHubError("This run has no branch to open a pull request for")
     base = f"/repos/{quote(owner)}/{quote(repo)}/pulls"
     try:
+        token = github_auth.token_for(repo_url, "pr")
+    except github_auth.GitHubAuthError as e:
+        raise GitHubError(str(e)) from e
+    try:
         pr = request("POST", base, {"title": pr_title(run), "head": run.branch, "base": run.base_branch,
-                                    "body": pr_body(run), "draft": draft})
+                                    "body": pr_body(run), "draft": draft}, token=token)
     except GitHubError as e:
         if "already exists" not in str(e):
             raise
-        found = request("GET", f"{base}?state=open&head={quote(owner)}:{quote(run.branch, safe='')}")
+        found = request("GET", f"{base}?state=open&head={quote(owner)}:{quote(run.branch, safe='')}",
+                        token=token)
         if not found:
             raise
         pr = found[0]

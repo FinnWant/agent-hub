@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from . import config
+from . import config, github_auth
 from .db import Run, Sandbox
 from .docker_backend import Backend, BackendError
 
@@ -278,14 +278,14 @@ git bundle create -q "$AH_OUT" $refs
 """
 
 
-def host_git(args: list[str], home: str, cwd: str | None = None, token: bool = False) -> str:
-    """git on the host, with no system/global config, no hooks, and the GitHub token only when
-    asked for (it's then offered to github.com only)."""
+def host_git(args: list[str], home: str, cwd: str | None = None, token: str | None = None) -> str:
+    """git on the host, with no system/global config, no hooks, and a GitHub credential only when
+    one is given (it's then offered to github.com only)."""
     env = {"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
            "LANG": "C.UTF-8"}
-    if token and config.settings.github_token:
-        env["AH_GITHUB_TOKEN"] = config.settings.github_token
+    if token:
+        env["AH_GITHUB_TOKEN"] = token
     cmd = ["git", "-c", "credential.helper=", "-c", f"credential.helper={CRED_HELPER}",
            "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never",
            "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=always", *args]
@@ -479,7 +479,7 @@ class GitWorkspace:
             ref = f"refs/heads/{base}"
             try:
                 self._git(["fetch", "--quiet", "--no-tags", "--", sb.repo_url or "", f"+{ref}:{ref}"],
-                          home=tmp, cwd=str(repo))
+                          home=tmp, cwd=str(repo), url=sb.repo_url or "")
             except WorkspaceError as e:
                 if "couldn't find remote ref" in str(e):
                     raise WorkspaceError(f"{sb.repo_url} has no branch {base!r}") from e
@@ -608,12 +608,11 @@ class GitWorkspace:
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool:
         """`explicit`: the owner asked for this push (e.g. to open a pull request), so the
         sandbox's automatic-push setting doesn't apply."""
-        s = config.settings
         branch = run.branch or ""
         if not ((sb.allow_push or explicit) and sb.repo_url):
             return False
-        if not s.github_token:
-            log("Push is on, but no GitHub token is configured; skipped")
+        if not github_auth.configured():
+            log("Push is on, but no GitHub access is configured (a GitHub App or token); skipped")
             return False
         if not github_repo(sb.repo_url):
             log("Push is only supported for github.com repositories; skipped")
@@ -628,19 +627,32 @@ class GitWorkspace:
             log(f"Pushing {branch} to {sb.repo_url}")
             ref = f"refs/heads/{branch}"
             # Exactly one branch, no force, explicit URL (no remotes or config from the sandbox).
-            self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"{ref}:{ref}"], home=tmp, cwd=repo)
+            self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"{ref}:{ref}"], home=tmp, cwd=repo,
+                      url=sb.repo_url, access="write")
         log(f"Pushed {branch}")
         return True
 
     # ---- on the host ----------------------------------------------------------
 
-    def _git(self, args: list[str], home: str, cwd: str | None = None) -> str:
-        return host_git(args, home, cwd, token=True)
+    def _git(self, args: list[str], home: str, cwd: str | None = None, url: str = "",
+             access: github_auth.Access = "read") -> str:
+        """Host git with the credential for `url` (a token for that repository and `access` only,
+        when a GitHub App is set up)."""
+        try:
+            token = github_auth.token_for(url, access) if url else None
+        except github_auth.GitHubAuthError as e:
+            raise WorkspaceError(str(e)) from e
+        try:
+            return host_git(args, home, cwd, token=token)
+        except WorkspaceError as e:
+            if token is None and github_auth.mode() == "app" and github_auth.slug(url):
+                raise WorkspaceError(f"{e} (If {url} is private, install the Kiln GitHub App on it.)") from e
+            raise
 
     def _host_clone_bundle(self, url: str) -> bytes:
         with tempfile.TemporaryDirectory(prefix="ah-clone-") as tmp:
-            self._git(["clone", "--quiet", "--bare", url, f"{tmp}/repo.git"], home=tmp)
-            self._git(["bundle", "create", "--quiet", f"{tmp}/repo.bundle", "--all"], home=tmp, cwd=f"{tmp}/repo.git")
+            self._git(["clone", "--quiet", "--bare", url, f"{tmp}/repo.git"], home=tmp, url=url)
+            host_git(["bundle", "create", "--quiet", f"{tmp}/repo.bundle", "--all"], home=tmp, cwd=f"{tmp}/repo.git")
             path = Path(f"{tmp}/repo.bundle")
             if path.stat().st_size > MAX_BUNDLE:
                 raise WorkspaceError("Repository is larger than 1 GB")
