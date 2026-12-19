@@ -152,6 +152,11 @@ const paths = {
   arrowUp: "M8 13V3M4 7l4-4 4 4",
   expand: "M3 6.5V3h3.5M13 6.5V3H9.5M3 9.5V13h3.5M13 9.5V13H9.5",
   collapse: "M6.5 3v3.5H3M9.5 3v3.5H13M6.5 13V9.5H3M9.5 13V9.5H13",
+  paperclip: "M10.5 5L6 9.5a1.4 1.4 0 0 0 2 2L13 6.5a2.8 2.8 0 0 0-4-4L4 7.5a4.2 4.2 0 0 0 6 6l3-3",
+  search: "M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM10.5 10.5L14 14",
+  pin: "M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5",
+  archive: "M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9h3",
+  file: "M4 2.5h5l3 3v8H4zM9 2.5v3h3",
 };
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: number }) {

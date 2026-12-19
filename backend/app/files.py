@@ -98,6 +98,8 @@ def run_diff(backend: Backend, sb: Sandbox, run: Run) -> dict[str, Any]:
     filters or replace refs make no difference here."""
     if not (run.branch and run.base_branch):
         raise SandboxError("This run didn't get as far as creating its branch")
+    if run.tidied_at:
+        raise SandboxError("This run's branch was removed by Tidy up, so its changes can't be shown")
     if not (REF_RE.fullmatch(run.branch) and REF_RE.fullmatch(run.base_branch)):
         raise SandboxError("Unexpected branch name")
     base, branch = f"refs/heads/{run.base_branch}", f"refs/heads/{run.branch}"

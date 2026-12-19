@@ -10,6 +10,8 @@ import { Prose } from "./Prose";
 import { LogBar, useLogPrefs } from "./LogLayout";
 import { useRunEvents } from "../lib/useRunEvents";
 import { AgentMap } from "./AgentMap";
+import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
+import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 
 const ACTIVE: RunState[] = ["queued", "running"];
@@ -48,17 +50,20 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   const setSelected = (rid: string) => rid !== picked && navigate(withQuery({ run: rid }));
   const [continuing, setContinuing] = useState<Run | null>(null);
   const [queue, setQueue] = useState<TaskQueue | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [tidying, setTidying] = useState(false);
   const toast = useToast();
 
   const reload = useCallback(async () => {
     try {
-      const [list, q] = await Promise.all([api.runs(sb.id), api.queue(sb.id)]);
-      setRuns(list);
+      const [list, q] = await Promise.all([api.runs(sb.id, showArchived), api.queue(sb.id)]);
+      // Pinned runs first; otherwise newest first, as the server sends them.
+      setRuns([...list.filter((r) => r.pinned), ...list.filter((r) => !r.pinned)]);
       setQueue(q);
     } catch (e) {
       toast("error", (e as Error).message);
     }
-  }, [sb.id, toast]);
+  }, [sb.id, toast, showArchived]);
   const onQueue = (q: TaskQueue) => {
     setQueue(q);
     if (q.started) started(q.started);
@@ -93,7 +98,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     }
   };
   const selected = picked ?? runs?.[0]?.id ?? null;
-  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch) ?? null;
+  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at) ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
   // A mission's builders aren't in the list (they belong to their lead's run): fetch one when opened.
   const [linked, setLinked] = useState<Run | null>(null);
@@ -114,15 +119,29 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
         )}
         <div className="runs-side-tools">
           <LedgerButton sandboxId={sb.id} disabled={sb.state !== "running"} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTidying(true)}
+            title="Remove merged branches and leftovers of finished runs, and archive old runs">
+            <Icon name="broom" size={14} /> Tidy up
+          </button>
+          {(showArchived || (sb.archived_runs ?? 0) > 0) && (
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showArchived}
+              onClick={() => { setShowArchived((v) => !v); setRuns(null); }}>
+              <Icon name="archive" size={14} /> {showArchived ? "Back to runs" : `Archived (${sb.archived_runs})`}
+            </button>
+          )}
         </div>
+        {tidying && <TidyDialog sandboxId={sb.id} onClose={() => setTidying(false)} onDone={reload} />}
         <div className="runs-history" role="listbox" aria-label="Runs">
-          {runs?.length === 0 && <p className="muted" style={{ padding: "8px 4px", margin: 0 }}>No runs yet.</p>}
+          {runs?.length === 0 && (
+            <p className="muted" style={{ padding: "8px 4px", margin: 0 }}>{showArchived ? "No archived runs." : "No runs yet."}</p>
+          )}
           {runs?.map((r) => (
             <button key={r.id} role="option" aria-selected={r.id === selected} className="run-item"
               onClick={() => setSelected(r.id)}>
               <span className="run-item-top">
                 <span className={`dot run-dot-${r.state}`} aria-hidden />
-                <span className="run-item-prompt">{r.prompt.split("\n")[0]}</span>
+                <span className="run-item-prompt">{runTitle(r)}</span>
+                {r.pinned && <span className="run-item-pin" title="Pinned"><Icon name="pin" size={12} /></span>}
               </span>
               <span className="run-item-meta">
                 {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
@@ -184,6 +203,8 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agent = system?.agent;
+  const files = useAttachments(system);
+  const [dragging, setDragging] = useState(false);
 
   const blocked = sb.state !== "running" ? "Start the sandbox to run the agent."
     : agent && !agent.claude_token ? "No Claude token is set on the server (python -m app.set_secret claude)."
@@ -193,6 +214,14 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
 
   const submit = async () => {
     if (!prompt.trim() || blocked || busy) return;
+    if (files.uploading) {
+      setError("Wait for the attached files to finish checking.");
+      return;
+    }
+    if (files.failed) {
+      setError("Remove the files that couldn't be attached first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     const limits = {
@@ -201,7 +230,9 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
     };
     try {
       if (queueing) {
-        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn }));
+        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
+          ...(files.ids.length ? { attachments: files.ids } : {}) }));
+        files.clear();
         setPrompt("");
         setCarryOn(false);
         return;
@@ -211,7 +242,9 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         ...limits,
         ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
         ...(mode === "mission" && !continuing ? { mode } : {}),
+        ...(files.ids.length ? { attachments: files.ids } : {}),
       });
+      files.clear();
       setPrompt("");
       setFresh(false);
       onStarted(run);
@@ -237,7 +270,21 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const defTurns = agent?.run_max_turns_default ?? 50;
 
   return (
-    <div className="card composer">
+    <div className={`card composer ${dragging ? "is-dropping" : ""}`}
+      onDragOver={(e) => {
+        if (blocked || !Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (blocked || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        files.add(Array.from(e.dataTransfer.files));
+      }}>
       {continuing && (
         <div className="composer-continue">
           <span>
@@ -254,7 +301,16 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         placeholder={queueing ? "Queue a task; it starts when the current run ends"
           : continuing ? "What should the agent do next?"
           : sb.repo_url ? "e.g. Add a README section describing this project" : "Describe what the agent should build or change"}
-        value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} disabled={!!blocked} />
+        value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} disabled={!!blocked}
+        onPaste={(e) => {
+          // A pasted screenshot becomes an attachment; pasted text stays text.
+          const pasted = Array.from(e.clipboardData.files);
+          if (pasted.length && !e.clipboardData.types.includes("text/plain")) {
+            e.preventDefault();
+            files.add(pasted);
+          }
+        }} />
+      <PendingAttachments items={files.items} onRemove={files.remove} />
       {!queueing && !continuing && (
         <div className="segmented compact composer-mode" role="radiogroup" aria-label="Who works on it">
           <button type="button" role="radio" aria-checked={mode === "single"} onClick={() => setMode("single")}
@@ -309,11 +365,15 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
       )}
       {(error || blocked) && <p className={error ? "composer-error" : "composer-note"}>{error ?? blocked}</p>}
       <div className="composer-foot">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
-          aria-expanded={advanced}>
-          {minutes || defMin} min · {turns || defTurns} turns
-        </button>
-        <button className="btn btn-primary" onClick={submit} disabled={!prompt.trim() || !!blocked || busy}>
+        <div className="composer-tools">
+          <AttachButton onFiles={files.add} disabled={!!blocked} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
+            aria-expanded={advanced}>
+            {minutes || defMin} min · {turns || defTurns} turns
+          </button>
+        </div>
+        <button className="btn btn-primary" onClick={submit}
+          disabled={!prompt.trim() || !!blocked || busy || files.uploading}>
           {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue" : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
         </button>
       </div>
@@ -356,6 +416,9 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
             <span className="run-queue-prompt" title={t.prompt}>
               {t.prompt.split("\n")[0]}
               {t.continue_previous && <span className="muted"> · continues the run before</span>}
+              {!!t.attachments?.length && (
+                <span className="muted"> · {t.attachments.length} file{t.attachments.length === 1 ? "" : "s"}</span>
+              )}
             </span>
             <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={busy || i === 0}
               aria-label="Move up" title="Move up" onClick={() => act(() => api.moveQueued(sb.id, t.id, -1))}>
@@ -563,7 +626,9 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
             <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
           </p>
         )}
-        <RunPrompt text={run.prompt} />
+        <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }} />
+        {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
+        <AttachmentList items={run.attachments} />
         <div className="run-meta mono">
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
           {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}

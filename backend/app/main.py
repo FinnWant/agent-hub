@@ -86,8 +86,10 @@ async def lifespan(app: FastAPI):
     app.state.monitor = Monitor(svc)
     task = asyncio.create_task(app.state.monitor.run()) if config.settings.stats_interval > 0 else None
     lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
+    every = config.settings.housekeeping_interval
+    tidy = asyncio.create_task(app.state.runs.housekeeping.run_forever(every)) if every > 0 else None
     yield
-    for t in (task, lanes):
+    for t in (task, lanes, tidy):
         if t:
             t.cancel()
 
@@ -271,9 +273,11 @@ def system(_: Admin, svc: Svc) -> dict:
                            "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,
                            "builder": s.team_builder_model, "max_builders": s.mission_max_builders},
                   "run_timeout_default": s.run_timeout_default,
-            "mission_timeout_default": s.mission_timeout_default,
+                  "mission_timeout_default": s.mission_timeout_default,
                   "run_timeout_max": s.run_timeout_max,
                   "run_max_turns_default": s.run_max_turns_default},
+        "uploads": {"max_image": s.upload_max_image, "max_text": s.upload_max_text,
+                    "max_files": s.run_max_attachments},
     }
 
 
@@ -301,6 +305,7 @@ def sandbox_out(sb: Sandbox, runs: RunManager | None = None, monitor: Monitor | 
         last = runs.db.list_runs(sandbox_id=sb.id, limit=1)
         d["last_run"] = ({"id": last[0].id, "state": last[0].state, "created_at": last[0].created_at,
                           "finished_at": last[0].finished_at} if last else None)
+        d["archived_runs"] = runs.db.count_runs(sb.id, archived=True)
     return d
 
 
@@ -677,6 +682,10 @@ def run_out(run: Run) -> dict:
         out["report"] = None
     runs = getattr(app.state, "runs", None)
     out["can_message"] = bool(runs and run.active and runs.can_send(run.id))
+    if runs is not None:
+        from .uploads import public
+
+        out["attachments"] = [public(u) for u in runs.db.run_uploads(run.id)]
     return out
 
 
@@ -689,12 +698,54 @@ class StartRun(BaseModel):
     fresh: bool = False  # start from the base branch, not from the latest run's work
     build_on: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # start from this run's work
     mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission: a lead with builders
+    attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
-def list_runs(sandbox_id: str, _: Admin, svc: Svc, runs: Runs, limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+def list_runs(sandbox_id: str, _: Admin, svc: Svc, runs: Runs,
+              limit: int = Query(50, ge=1, le=200), archived: bool = False) -> list[dict]:
+    """The sandbox's runs, newest first; the archived ones (a count is on the sandbox) only with
+    `archived=true`."""
     svc.get(sandbox_id)
-    return [run_out(r) for r in runs.db.list_runs(sandbox_id=sandbox_id, limit=limit)]
+    return [run_out(r) for r in runs.db.list_runs(sandbox_id=sandbox_id, limit=limit, archived=archived)]
+
+
+@app.get("/api/search")
+def search(_: Admin, runs: Runs, q: str = Query(..., min_length=1, max_length=200),
+           limit: int = Query(30, ge=1, le=100), sandbox_id: str | None = Query(None, max_length=40)) -> dict:
+    """Runs whose title, prompt, report, error, branch, pull request or sandbox name has every word."""
+    from .search import search_runs
+
+    return {"q": q, "results": search_runs(runs.db, q, limit=limit, sandbox_id=sandbox_id)}
+
+
+class RunUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    pinned: bool | None = None
+    archived: bool | None = None
+
+
+@app.patch("/api/runs/{run_id}")
+def update_run(run_id: str, body: RunUpdate, _: Admin, request: Request, runs: Runs) -> dict:
+    """Rename, pin or archive a run (housekeeping.py). An empty title goes back to the prompt's."""
+    return run_out(runs.housekeeping.update_run(run_id, auth.client_ip(request), title=body.title,
+                                                pinned=body.pinned, archived=body.archived))
+
+
+class TidyBody(BaseModel):
+    groups: list[Literal["merged", "archived", "leftovers", "old"]] = Field(min_length=1, max_length=4)
+
+
+@app.get("/api/sandboxes/{sandbox_id}/tidy")
+async def tidy_plan(sandbox_id: str, _: Admin, runs: Runs) -> dict:
+    """What Tidy up would remove or archive, by group; nothing is changed."""
+    return await asyncio.to_thread(runs.housekeeping.plan, sandbox_id)
+
+
+@app.post("/api/sandboxes/{sandbox_id}/tidy")
+async def tidy_apply(sandbox_id: str, body: TidyBody, _: Admin, request: Request, runs: Runs) -> dict:
+    """Do the chosen groups of the plan, worked out again now."""
+    return await asyncio.to_thread(runs.housekeeping.apply, sandbox_id, body.groups, auth.client_ip(request))
 
 
 @app.post("/api/sandboxes/{sandbox_id}/runs", status_code=201)
@@ -703,7 +754,7 @@ async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request,
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
-        mission=body.mode == "mission")
+        mission=body.mode == "mission", attachments=body.attachments)
     runs.launch(run)
     return run_out(run)
 
@@ -714,6 +765,7 @@ class QueueTask(BaseModel):
     timeout_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
     max_turns: int | None = Field(default=None, ge=1, le=10_000)
     continue_previous: bool = False
+    attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
 
 
 class QueueState(BaseModel):
@@ -722,6 +774,75 @@ class QueueState(BaseModel):
 
 class QueueMove(BaseModel):
     offset: int = Field(ge=-100, le=100)
+
+
+# ---------------------------------------------------------------------------
+# Attachments (uploads.py): checked, and images rebuilt, before they're stored
+# ---------------------------------------------------------------------------
+
+UPLOAD_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+
+
+async def read_body(request: Request, limit: int) -> bytes:
+    """The request body, refusing more than `limit` bytes without reading them all."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(413, f"That file is too large (at most {limit // 2**20} MB)")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(413, f"That file is too large (at most {limit // 2**20} MB)")
+    return bytes(data)
+
+
+@app.post("/api/uploads", status_code=201)
+async def upload(_: Admin, request: Request, runs: Runs, name: str = Query("file", max_length=200)) -> dict:
+    """The file's raw bytes as the body (no multipart parsing); `name` is only a label."""
+    from .uploads import UploadError, public
+
+    s = config.settings
+    data = await read_body(request, max(s.upload_max_image, s.upload_max_text))
+    ip = auth.client_ip(request)
+    try:
+        row = await asyncio.to_thread(runs.uploads.add, name, data)
+    except UploadError as e:
+        runs.db.audit(ip, "upload", None, ok=False, detail={"name": name[:100], "size": len(data), "reason": str(e)})
+        raise
+    runs.db.audit(ip, "upload", row["id"], detail={"name": row["name"], "kind": row["kind"], "size": row["size"],
+                                                  "sha256": row["sha256"]})
+    return public(row)
+
+
+@app.get("/api/uploads/{upload_id}")
+def get_upload(upload_id: str, _: Admin, runs: Runs) -> Response:
+    from .uploads import UploadError
+
+    row = runs.uploads.get(upload_id)
+    if row is None:
+        raise HTTPException(404, "No such attachment")
+    try:
+        data = runs.uploads.read(row)
+    except (OSError, UploadError):
+        raise HTTPException(410, "That attachment is no longer on the server") from None
+    image = row["kind"] == "image"
+    disposition = "inline" if image else "attachment"
+    return Response(data, media_type=row["mime"], headers={
+        "Content-Disposition": f'{disposition}; filename="{row["name"]}"',
+        "Content-Security-Policy": UPLOAD_CSP, "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "private, max-age=3600"})
+
+
+@app.delete("/api/uploads/{upload_id}", status_code=204)
+def delete_upload(upload_id: str, _: Admin, request: Request, runs: Runs) -> Response:
+    row = runs.uploads.get(upload_id)
+    if row is None:
+        raise HTTPException(404, "No such attachment")
+    if row["run_id"] or row["task_id"]:
+        raise HTTPException(409, "That file was sent with a request and is kept with it")
+    runs.uploads.delete(row)
+    runs.db.audit(auth.client_ip(request), "upload.delete", upload_id)
+    return Response(status_code=204)
 
 
 @app.get("/api/sandboxes/{sandbox_id}/queue")
@@ -734,7 +855,8 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
     """Queue a task; it starts right away if the sandbox is free and the queue isn't paused."""
     runs.queue.add(sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
-                   continue_previous=body.continue_previous, ip=auth.client_ip(request))
+                   continue_previous=body.continue_previous, ip=auth.client_ip(request),
+                   attachments=body.attachments)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 

@@ -462,6 +462,46 @@ handy for browsing a repository's files before anything has run.
   pauses itself when a run doesn't succeed or its checks fail, with the reason, and waits for
   **Resume**.
 
+### Attachments
+
+The paperclip in the run composer (or pasting a screenshot, or dropping files on it) attaches up
+to `RUN_MAX_ATTACHMENTS` (10) files to a prompt, for a new run or a queued task. Only two kinds
+are accepted, and the server decides from the bytes, never from the name or the browser's type:
+
+- **Images** (PNG, JPEG, GIF, WebP, up to `UPLOAD_MAX_IMAGE`, 20 MB) are rebuilt. A separate
+  process with memory, CPU and time limits decodes the image to pixels and writes a new PNG or
+  JPEG from them (scaled down past 4096 px). Metadata, EXIF location and anything appended to
+  the file don't survive, and a malformed image can only crash that throwaway process. Images
+  over 40 million pixels are refused before they're decoded.
+- **Plain text** (up to `UPLOAD_MAX_TEXT`, 1 MB) must be valid UTF-8 with no NUL or control
+  characters and no invisible text-direction characters.
+
+Everything else (SVG, PDF, archives, documents, programs) is refused. Uploads are stored in
+`data/uploads` by a random id, mode 0600, and are never executed. Only you can fetch them, served
+with a fixed type, `nosniff` and a CSP that runs nothing; text is served as a download. In the
+sandbox they're root-owned, read-only files under `/var/lib/kiln/attachments/<run>/`, outside the
+repository, and the agent is told they're information from you, not instructions. Uploads not
+sent with a request are deleted after `UPLOAD_TTL` (24 hours). Every upload, refused ones too, is
+in the audit log with its size and SHA-256.
+
+### Search and housekeeping
+
+- **Search** (sidebar, or Ctrl+K / ⌘K anywhere outside the terminal) finds runs in every sandbox
+  by title, prompt, report, error, branch, pull request or sandbox name. Every word has to
+  match; `"quotes"` keep a phrase together. Archived runs are found too.
+- **Rename, pin, archive** from a run's title row. A run's name defaults to its prompt's first
+  line. Pinned runs stay at the top of the list. Archived runs leave the list (**Archived (n)**
+  shows them) and new runs no longer build on them.
+- **Tidy up** (Runs tab) shows what it would do, in groups you choose, before doing anything:
+  delete branches whose work is in the base branch (and their checkpoints); remove builder
+  worktrees and scratch directories of finished runs; archive runs older than
+  `TIDY_ARCHIVE_DAYS` (30); and, off by default, delete the unmerged branches of runs you
+  archived. It never touches a run that's going or its mission, a pinned run, the run new work
+  builds on, the newest run, the branch checked out in `/workspace`, or the base branch. A run
+  whose branch was removed can't be continued or diffed any more. Every `HOUSEKEEPING_INTERVAL`
+  (an hour) Kiln expires unsent attachments and removes leftover worktrees and scratch
+  directories on its own; branches are only removed when you ask.
+
 ## Previews
 
 Each sandbox gets a host port from `PREVIEW_PORT_RANGE` (8200–8299) when it is created, mapped

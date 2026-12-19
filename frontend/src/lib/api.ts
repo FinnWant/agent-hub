@@ -37,6 +37,8 @@ export interface Sandbox {
   team: boolean;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
+  /** Runs hidden from the list (housekeeping). */
+  archived_runs?: number;
 }
 
 export interface Quality {
@@ -78,8 +80,49 @@ export interface Findings {
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
 
+/** A checked file sent with a prompt (images are rebuilt on the server; see uploads.py). */
+export interface Attachment {
+  id: string;
+  name: string;
+  kind: "image" | "text";
+  size: number;
+  sha256: string;
+  created_at: number;
+}
+
+export interface SearchResult {
+  id: string;
+  sandbox_id: string;
+  sandbox_name: string | null;
+  title: string;
+  state: RunState;
+  role: string | null;
+  lead_run_id: string | null;
+  created_at: number;
+  finished_at: number | null;
+  pinned: boolean;
+  archived: boolean;
+  pr_url: string | null;
+  /** Where the words matched, a piece of that text, and the matched ranges in it. */
+  match: { field: string; text: string; marks: [number, number][] } | null;
+}
+
+export type TidyGroup = "merged" | "archived" | "leftovers" | "old";
+export interface TidyItem { run: string; what: string; title?: string; branch?: string; kind?: string }
+export interface TidyPlan { sandbox_id: string; note: string | null; count: number; groups: Record<TidyGroup, TidyItem[]> }
+
+export const attachmentUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}`;
+
 export interface Run {
   id: string;
+  /** Files the owner attached to the prompt. */
+  attachments?: Attachment[];
+  /** Housekeeping: the owner's name for it (null: the prompt's first line), pinned, archived, and
+   *  when Tidy up removed its branch. */
+  title?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  tidied_at?: number | null;
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
@@ -146,6 +189,7 @@ export interface QueuedTask {
   max_turns: number | null;
   /** Continue the run before it instead of starting fresh from the base branch. */
   continue_previous: boolean;
+  attachments?: Attachment[];
   position: number;
   created_at: number;
 }
@@ -383,6 +427,8 @@ export interface SystemInfo {
     run_timeout_max: number;
     run_max_turns_default: number;
   };
+  /** Attachment limits: bytes per image (before it's rebuilt) and per text file, files per request. */
+  uploads?: { max_image: number; max_text: number; max_files: number };
 }
 
 export interface AccountUsage {
@@ -476,7 +522,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** Send a file's bytes as the request body (no multipart); the server checks and stores it. */
+async function uploadFile(file: Blob, name: string): Promise<Attachment> {
+  const res = await fetch(`/api/uploads?name=${encodeURIComponent(name.slice(0, 200))}`, {
+    method: "POST",
+    headers: { "X-Requested-With": "agent-hub", "Content-Type": "application/octet-stream" },
+    credentials: "same-origin",
+    body: file,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized();
+    throw new ApiError(res.status, res.status === 413 && !data ? "That file is too large" : messageFrom(data, res.status), []);
+  }
+  return data as Attachment;
+}
+
 export const api = {
+  upload: uploadFile,
+  deleteUpload: (id: string) => request<void>("DELETE", `/uploads/${encodeURIComponent(id)}`),
   health: () => request<Health>("GET", "/health"),
   me: () => request<{ authenticated: boolean }>("GET", "/auth/me"),
   login: (password: string) => request<{ ok: boolean }>("POST", "/auth/login", { password }),
@@ -502,9 +566,18 @@ export const api = {
     approval_rules?: string; account?: string; quality?: QualityUpdate; team?: boolean }) =>
     request<Sandbox>("PATCH", `/sandboxes/${encodeURIComponent(id)}`, body),
   findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
-  runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
+  runs: (sandboxId: string, archived = false) =>
+    request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs${archived ? "?archived=true" : ""}`),
+  updateRun: (id: string, body: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    request<Run>("PATCH", `/runs/${encodeURIComponent(id)}`, body),
+  search: (q: string) => request<{ q: string; results: SearchResult[] }>("GET", `/search?q=${encodeURIComponent(q)}`),
+  tidyPlan: (sandboxId: string) => request<TidyPlan>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`),
+  tidy: (sandboxId: string, groups: TidyGroup[]) =>
+    request<{ done: Partial<Record<TidyGroup, number>>; plan: TidyPlan }>(
+      "POST", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`, { groups }),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
-    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission" }) =>
+    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission";
+    attachments?: string[] }) =>
     request<Run>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`, body),
   run: (id: string) => request<Run>("GET", `/runs/${encodeURIComponent(id)}`),
   mission: (runId: string) => request<Mission>("GET", `/runs/${encodeURIComponent(runId)}/mission`),
@@ -514,7 +587,7 @@ export const api = {
   syncSandbox: (id: string) => request<{ message: string }>("POST", `/sandboxes/${encodeURIComponent(id)}/sync`),
   queue: (sandboxId: string) => request<TaskQueue>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`),
   enqueue: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number; max_turns?: number;
-    continue_previous?: boolean }) =>
+    continue_previous?: boolean; attachments?: string[] }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
   setQueuePaused: (sandboxId: string, paused: boolean) =>
     request<TaskQueue>("PATCH", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, { paused }),
