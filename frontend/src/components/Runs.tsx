@@ -10,6 +10,7 @@ import { Prose } from "./Prose";
 import { LogBar, useLogPrefs } from "./LogLayout";
 import { useRunEvents } from "../lib/useRunEvents";
 import { AgentMap } from "./AgentMap";
+import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 
 const ACTIVE: RunState[] = ["queued", "running"];
@@ -184,6 +185,8 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agent = system?.agent;
+  const files = useAttachments(system);
+  const [dragging, setDragging] = useState(false);
 
   const blocked = sb.state !== "running" ? "Start the sandbox to run the agent."
     : agent && !agent.claude_token ? "No Claude token is set on the server (python -m app.set_secret claude)."
@@ -193,6 +196,14 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
 
   const submit = async () => {
     if (!prompt.trim() || blocked || busy) return;
+    if (files.uploading) {
+      setError("Wait for the attached files to finish checking.");
+      return;
+    }
+    if (files.failed) {
+      setError("Remove the files that couldn't be attached first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     const limits = {
@@ -201,7 +212,9 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
     };
     try {
       if (queueing) {
-        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn }));
+        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
+          ...(files.ids.length ? { attachments: files.ids } : {}) }));
+        files.clear();
         setPrompt("");
         setCarryOn(false);
         return;
@@ -211,7 +224,9 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         ...limits,
         ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
         ...(mode === "mission" && !continuing ? { mode } : {}),
+        ...(files.ids.length ? { attachments: files.ids } : {}),
       });
+      files.clear();
       setPrompt("");
       setFresh(false);
       onStarted(run);
@@ -237,7 +252,21 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const defTurns = agent?.run_max_turns_default ?? 50;
 
   return (
-    <div className="card composer">
+    <div className={`card composer ${dragging ? "is-dropping" : ""}`}
+      onDragOver={(e) => {
+        if (blocked || !Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (blocked || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        files.add(Array.from(e.dataTransfer.files));
+      }}>
       {continuing && (
         <div className="composer-continue">
           <span>
@@ -254,7 +283,16 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         placeholder={queueing ? "Queue a task; it starts when the current run ends"
           : continuing ? "What should the agent do next?"
           : sb.repo_url ? "e.g. Add a README section describing this project" : "Describe what the agent should build or change"}
-        value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} disabled={!!blocked} />
+        value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} disabled={!!blocked}
+        onPaste={(e) => {
+          // A pasted screenshot becomes an attachment; pasted text stays text.
+          const pasted = Array.from(e.clipboardData.files);
+          if (pasted.length && !e.clipboardData.types.includes("text/plain")) {
+            e.preventDefault();
+            files.add(pasted);
+          }
+        }} />
+      <PendingAttachments items={files.items} onRemove={files.remove} />
       {!queueing && !continuing && (
         <div className="segmented compact composer-mode" role="radiogroup" aria-label="Who works on it">
           <button type="button" role="radio" aria-checked={mode === "single"} onClick={() => setMode("single")}
@@ -309,11 +347,15 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
       )}
       {(error || blocked) && <p className={error ? "composer-error" : "composer-note"}>{error ?? blocked}</p>}
       <div className="composer-foot">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
-          aria-expanded={advanced}>
-          {minutes || defMin} min · {turns || defTurns} turns
-        </button>
-        <button className="btn btn-primary" onClick={submit} disabled={!prompt.trim() || !!blocked || busy}>
+        <div className="composer-tools">
+          <AttachButton onFiles={files.add} disabled={!!blocked} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
+            aria-expanded={advanced}>
+            {minutes || defMin} min · {turns || defTurns} turns
+          </button>
+        </div>
+        <button className="btn btn-primary" onClick={submit}
+          disabled={!prompt.trim() || !!blocked || busy || files.uploading}>
           {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue" : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
         </button>
       </div>
@@ -356,6 +398,9 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
             <span className="run-queue-prompt" title={t.prompt}>
               {t.prompt.split("\n")[0]}
               {t.continue_previous && <span className="muted"> · continues the run before</span>}
+              {!!t.attachments?.length && (
+                <span className="muted"> · {t.attachments.length} file{t.attachments.length === 1 ? "" : "s"}</span>
+              )}
             </span>
             <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={busy || i === 0}
               aria-label="Move up" title="Move up" onClick={() => act(() => api.moveQueued(sb.id, t.id, -1))}>
@@ -564,6 +609,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           </p>
         )}
         <RunPrompt text={run.prompt} />
+        <AttachmentList items={run.attachments} />
         <div className="run-meta mono">
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
           {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}

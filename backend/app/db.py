@@ -191,6 +191,23 @@ CREATE TABLE IF NOT EXISTS findings (
 CREATE INDEX IF NOT EXISTS findings_sandbox ON findings(sandbox_id, kind, key);
 CREATE INDEX IF NOT EXISTS findings_run ON findings(run_id);
 
+-- Files attached to a prompt (uploads.py). run_id / task_id: what it was sent with (NULL: not
+-- yet sent; such uploads expire).
+CREATE TABLE IF NOT EXISTS uploads (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- image | text
+    mime        TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    orig_size   INTEGER NOT NULL,
+    sha256      TEXT NOT NULL,
+    created_at  REAL NOT NULL,
+    run_id      TEXT,
+    task_id     TEXT
+);
+CREATE INDEX IF NOT EXISTS uploads_run ON uploads(run_id);
+CREATE INDEX IF NOT EXISTS uploads_task ON uploads(task_id);
+
 CREATE TABLE IF NOT EXISTS run_events (
     run_id  TEXT NOT NULL,
     seq     INTEGER NOT NULL,
@@ -465,19 +482,19 @@ class Database:
     # ---- missions, agents, tasks ---------------------------------------------------
 
     def insert_row(self, table: str, row: dict[str, Any]) -> None:
-        assert table in ("missions", "agents", "tasks")
+        assert table in ("missions", "agents", "tasks", "uploads")
         with self._lock:
             self._conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                                tuple(row.values()))
 
     def update_row(self, table: str, row_id: str, **changes: Any) -> None:
-        assert table in ("missions", "agents", "tasks")
+        assert table in ("missions", "agents", "tasks", "uploads")
         sets = ", ".join(f"{k} = ?" for k in changes)
         with self._lock:
             self._conn.execute(f"UPDATE {table} SET {sets} WHERE id = ?", (*changes.values(), row_id))
 
     def get_row(self, table: str, row_id: str) -> dict[str, Any] | None:
-        assert table in ("missions", "agents", "tasks")
+        assert table in ("missions", "agents", "tasks", "uploads")
         with self._lock:
             row = self._conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
         return dict(row) if row else None
@@ -493,7 +510,7 @@ class Database:
             return [dict(r) for r in self._conn.execute(f"{q} ORDER BY {order} LIMIT ?", (*args, limit))]
 
     def delete_row(self, table: str, row_id: str) -> None:
-        assert table == "tasks"
+        assert table in ("tasks", "uploads")
         with self._lock:
             self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
 
@@ -651,6 +668,50 @@ class Database:
     def clear_queue(self, sandbox_id: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM queued_tasks WHERE sandbox_id = ?", (sandbox_id,))
+
+    # ---- uploads ----------------------------------------------------------------
+
+    def insert_upload(self, row: dict[str, Any]) -> None:
+        self.insert_row("uploads", row)
+
+    def get_upload(self, upload_id: str) -> dict[str, Any] | None:
+        return self.get_row("uploads", upload_id)
+
+    def delete_upload(self, upload_id: str) -> None:
+        self.delete_row("uploads", upload_id)
+
+    def count_pending_uploads(self) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) FROM uploads WHERE run_id IS NULL AND task_id IS NULL"
+                                      ).fetchone()[0]
+
+    def pending_uploads(self, before: float) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM uploads WHERE run_id IS NULL AND task_id IS NULL "
+                                      "AND created_at < ?", (before,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def bind_upload(self, upload_id: str, run_id: str | None, task_id: str | None) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE uploads SET run_id = ?, task_id = ? WHERE id = ?", (run_id, task_id, upload_id))
+
+    def rebind_task_uploads(self, task_id: str, run_id: str | None) -> None:
+        """A queued task's uploads go to the run it became (or back to waiting, run_id None)."""
+        with self._lock:
+            self._conn.execute("UPDATE uploads SET run_id = ?, task_id = NULL, created_at = ? WHERE task_id = ?",
+                               (run_id, time.time(), task_id))
+
+    def run_uploads(self, run_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM uploads WHERE run_id = ? ORDER BY created_at, id",
+                                      (run_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def task_uploads(self, task_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM uploads WHERE task_id = ? ORDER BY created_at, id",
+                                      (task_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     # ---- push subscriptions --------------------------------------------------
 

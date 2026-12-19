@@ -173,6 +173,9 @@ class RunManager:
         from .orchestrator import Orchestrator
 
         self.missions = Missions(db)
+        from .uploads import Uploads
+
+        self.uploads = Uploads(db)
         self.lanes = Lanes(self)
         self.orchestrator = Orchestrator(self)
 
@@ -243,12 +246,15 @@ class RunManager:
 
     def create(self, *, sandbox_id: str, prompt: str, runner: str, timeout: int | None,
                max_turns: int | None, ip: str, continue_from: str | None = None,
-               fresh: bool = False, build_on: str | None = None, mission: bool = False) -> Run:
+               fresh: bool = False, build_on: str | None = None, mission: bool = False,
+               attachments: list[str] | None = None, from_task: str | None = None) -> Run:
         """Validate and record a run. Call `launch(run)` from the event loop afterwards.
         `continue_from`: a finished run of this sandbox whose branch (and agent session) the new
         run picks up. Otherwise the run starts from `build_on` (a run of this sandbox) or, unless
         `fresh`, from the latest run's work (latest_work); else from the base branch.
-        `mission`: the agent leads a mission (orchestrator.py): it may plan tasks for builders."""
+        `mission`: the agent leads a mission (orchestrator.py): it may plan tasks for builders.
+        `attachments`: ids of checked uploads (uploads.py) sent with the prompt; `from_task`: the
+        queued task this run comes from, whose attachments it takes over."""
         s = config.settings
         built_on = None
         if continue_from is None and build_on is not None:
@@ -297,6 +303,10 @@ class RunManager:
             if active := self.active_for(sandbox_id):
                 raise InvalidTransition(f"Run {active.id} is still {active.state} in this sandbox")
             rid = secrets.token_hex(6)
+            if attachments:
+                self.uploads.reserve(attachments, run_id=rid)
+            elif from_task:
+                self.uploads.move_task_to_run(from_task, rid)
             run = Run(id=rid, sandbox_id=sandbox_id, runner=runner, prompt=prompt,
                       timeout=min(timeout or (s.mission_timeout_default if mission else s.run_timeout_default),
                                   s.run_timeout_max),
@@ -476,6 +486,23 @@ class RunManager:
                 spec.hooks[e] = max(spec.hooks.get(e, 0), wait)
                 matchers.setdefault(e, set()).add(o.hook_matchers.get(e))
         spec.hook_matchers = {e: m for e, ms in matchers.items() if (m := merge_matchers(ms))}
+
+    async def _attach(self, run: Run, spec: RunSpec) -> None:
+        """Copy the files sent with the prompt into the sandbox (root-owned, read-only) and tell the
+        agent where they are (uploads.py)."""
+        rows = self.db.run_uploads(run.id)
+        if not rows:
+            return
+        from .uploads import prompt_note
+
+        entries, paths = await asyncio.to_thread(self.uploads.sandbox_entries, run.id, rows)
+        await asyncio.to_thread(self.sandboxes.backend.put_tree, spec.container_id, entries)
+        note = prompt_note(rows, paths)
+        spec.prompt = f"{spec.prompt}\n\n{note}"
+        if spec.fallback_prompt:
+            spec.fallback_prompt = f"{spec.fallback_prompt}\n\n{note}"
+        self._sys(run, f"Attached {len(rows)} file{'s' if len(rows) != 1 else ''} for the agent: "
+                       + ", ".join(r["name"] for r in rows))
 
     async def _ledger(self, sb, run: Run) -> None:
         if run.runner == "claude-code" and run.role != "builder":  # a builder's notes are its report
@@ -789,6 +816,7 @@ class RunManager:
                     first = (on.prompt.strip().splitlines() or [""])[0][:300]
                     spec.prompt = (f"[Kiln] This branch already has the work of an earlier run in this sandbox "
                                    f"(it was asked: \"{first}\"); see the git log. Build on it.\n\n{spec.prompt}")
+                await self._attach(run, spec)
                 self._share_hooks(run, spec)
                 proc = await runner.start(spec)
                 if parent:

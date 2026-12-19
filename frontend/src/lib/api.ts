@@ -78,8 +78,22 @@ export interface Findings {
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
 
+/** A checked file sent with a prompt (images are rebuilt on the server; see uploads.py). */
+export interface Attachment {
+  id: string;
+  name: string;
+  kind: "image" | "text";
+  size: number;
+  sha256: string;
+  created_at: number;
+}
+
+export const attachmentUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}`;
+
 export interface Run {
   id: string;
+  /** Files the owner attached to the prompt. */
+  attachments?: Attachment[];
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
@@ -146,6 +160,7 @@ export interface QueuedTask {
   max_turns: number | null;
   /** Continue the run before it instead of starting fresh from the base branch. */
   continue_previous: boolean;
+  attachments?: Attachment[];
   position: number;
   created_at: number;
 }
@@ -383,6 +398,8 @@ export interface SystemInfo {
     run_timeout_max: number;
     run_max_turns_default: number;
   };
+  /** Attachment limits: bytes per image (before it's rebuilt) and per text file, files per request. */
+  uploads?: { max_image: number; max_text: number; max_files: number };
 }
 
 export interface AccountUsage {
@@ -476,7 +493,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** Send a file's bytes as the request body (no multipart); the server checks and stores it. */
+async function uploadFile(file: Blob, name: string): Promise<Attachment> {
+  const res = await fetch(`/api/uploads?name=${encodeURIComponent(name.slice(0, 200))}`, {
+    method: "POST",
+    headers: { "X-Requested-With": "agent-hub", "Content-Type": "application/octet-stream" },
+    credentials: "same-origin",
+    body: file,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized();
+    throw new ApiError(res.status, res.status === 413 && !data ? "That file is too large" : messageFrom(data, res.status), []);
+  }
+  return data as Attachment;
+}
+
 export const api = {
+  upload: uploadFile,
+  deleteUpload: (id: string) => request<void>("DELETE", `/uploads/${encodeURIComponent(id)}`),
   health: () => request<Health>("GET", "/health"),
   me: () => request<{ authenticated: boolean }>("GET", "/auth/me"),
   login: (password: string) => request<{ ok: boolean }>("POST", "/auth/login", { password }),
@@ -504,7 +539,8 @@ export const api = {
   findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
   runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
-    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission" }) =>
+    max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission";
+    attachments?: string[] }) =>
     request<Run>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`, body),
   run: (id: string) => request<Run>("GET", `/runs/${encodeURIComponent(id)}`),
   mission: (runId: string) => request<Mission>("GET", `/runs/${encodeURIComponent(runId)}/mission`),
@@ -514,7 +550,7 @@ export const api = {
   syncSandbox: (id: string) => request<{ message: string }>("POST", `/sandboxes/${encodeURIComponent(id)}/sync`),
   queue: (sandboxId: string) => request<TaskQueue>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`),
   enqueue: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number; max_turns?: number;
-    continue_previous?: boolean }) =>
+    continue_previous?: boolean; attachments?: string[] }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
   setQueuePaused: (sandboxId: string, paused: boolean) =>
     request<TaskQueue>("PATCH", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, { paused }),

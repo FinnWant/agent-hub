@@ -271,9 +271,11 @@ def system(_: Admin, svc: Svc) -> dict:
                            "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,
                            "builder": s.team_builder_model, "max_builders": s.mission_max_builders},
                   "run_timeout_default": s.run_timeout_default,
-            "mission_timeout_default": s.mission_timeout_default,
+                  "mission_timeout_default": s.mission_timeout_default,
                   "run_timeout_max": s.run_timeout_max,
                   "run_max_turns_default": s.run_max_turns_default},
+        "uploads": {"max_image": s.upload_max_image, "max_text": s.upload_max_text,
+                    "max_files": s.run_max_attachments},
     }
 
 
@@ -677,6 +679,10 @@ def run_out(run: Run) -> dict:
         out["report"] = None
     runs = getattr(app.state, "runs", None)
     out["can_message"] = bool(runs and run.active and runs.can_send(run.id))
+    if runs is not None:
+        from .uploads import public
+
+        out["attachments"] = [public(u) for u in runs.db.run_uploads(run.id)]
     return out
 
 
@@ -689,6 +695,7 @@ class StartRun(BaseModel):
     fresh: bool = False  # start from the base branch, not from the latest run's work
     build_on: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # start from this run's work
     mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission: a lead with builders
+    attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
@@ -703,7 +710,7 @@ async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request,
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
-        mission=body.mode == "mission")
+        mission=body.mode == "mission", attachments=body.attachments)
     runs.launch(run)
     return run_out(run)
 
@@ -714,6 +721,7 @@ class QueueTask(BaseModel):
     timeout_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
     max_turns: int | None = Field(default=None, ge=1, le=10_000)
     continue_previous: bool = False
+    attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
 
 
 class QueueState(BaseModel):
@@ -722,6 +730,75 @@ class QueueState(BaseModel):
 
 class QueueMove(BaseModel):
     offset: int = Field(ge=-100, le=100)
+
+
+# ---------------------------------------------------------------------------
+# Attachments (uploads.py): checked, and images rebuilt, before they're stored
+# ---------------------------------------------------------------------------
+
+UPLOAD_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+
+
+async def read_body(request: Request, limit: int) -> bytes:
+    """The request body, refusing more than `limit` bytes without reading them all."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(413, f"That file is too large (at most {limit // 2**20} MB)")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(413, f"That file is too large (at most {limit // 2**20} MB)")
+    return bytes(data)
+
+
+@app.post("/api/uploads", status_code=201)
+async def upload(_: Admin, request: Request, runs: Runs, name: str = Query("file", max_length=200)) -> dict:
+    """The file's raw bytes as the body (no multipart parsing); `name` is only a label."""
+    from .uploads import UploadError, public
+
+    s = config.settings
+    data = await read_body(request, max(s.upload_max_image, s.upload_max_text))
+    ip = auth.client_ip(request)
+    try:
+        row = await asyncio.to_thread(runs.uploads.add, name, data)
+    except UploadError as e:
+        runs.db.audit(ip, "upload", None, ok=False, detail={"name": name[:100], "size": len(data), "reason": str(e)})
+        raise
+    runs.db.audit(ip, "upload", row["id"], detail={"name": row["name"], "kind": row["kind"], "size": row["size"],
+                                                  "sha256": row["sha256"]})
+    return public(row)
+
+
+@app.get("/api/uploads/{upload_id}")
+def get_upload(upload_id: str, _: Admin, runs: Runs) -> Response:
+    from .uploads import UploadError
+
+    row = runs.uploads.get(upload_id)
+    if row is None:
+        raise HTTPException(404, "No such attachment")
+    try:
+        data = runs.uploads.read(row)
+    except (OSError, UploadError):
+        raise HTTPException(410, "That attachment is no longer on the server") from None
+    image = row["kind"] == "image"
+    disposition = "inline" if image else "attachment"
+    return Response(data, media_type=row["mime"], headers={
+        "Content-Disposition": f'{disposition}; filename="{row["name"]}"',
+        "Content-Security-Policy": UPLOAD_CSP, "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "private, max-age=3600"})
+
+
+@app.delete("/api/uploads/{upload_id}", status_code=204)
+def delete_upload(upload_id: str, _: Admin, request: Request, runs: Runs) -> Response:
+    row = runs.uploads.get(upload_id)
+    if row is None:
+        raise HTTPException(404, "No such attachment")
+    if row["run_id"] or row["task_id"]:
+        raise HTTPException(409, "That file was sent with a request and is kept with it")
+    runs.uploads.delete(row)
+    runs.db.audit(auth.client_ip(request), "upload.delete", upload_id)
+    return Response(status_code=204)
 
 
 @app.get("/api/sandboxes/{sandbox_id}/queue")
@@ -734,7 +811,8 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
     """Queue a task; it starts right away if the sandbox is free and the queue isn't paused."""
     runs.queue.add(sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
-                   continue_previous=body.continue_previous, ip=auth.client_ip(request))
+                   continue_previous=body.continue_previous, ip=auth.client_ip(request),
+                   attachments=body.attachments)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 

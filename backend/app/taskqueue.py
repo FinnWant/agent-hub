@@ -36,16 +36,22 @@ class TaskQueue:
 
     def view(self, sandbox_id: str) -> dict[str, Any]:
         sb = self.m.sandboxes.get(sandbox_id)
-        return {"paused": sb.queue_paused, "note": sb.queue_note, "items": self.db.queued_tasks(sandbox_id)}
+        from .uploads import public
+
+        items = [{**t, "attachments": [public(u) for u in self.db.task_uploads(t["id"])]}
+                 for t in self.db.queued_tasks(sandbox_id)]
+        return {"paused": sb.queue_paused, "note": sb.queue_note, "items": items}
 
     def add(self, sandbox_id: str, *, prompt: str, runner: str, timeout: int | None, max_turns: int | None,
-            continue_previous: bool, ip: str) -> dict[str, Any]:
+            continue_previous: bool, ip: str, attachments: list[str] | None = None) -> dict[str, Any]:
         self.m.sandboxes.get(sandbox_id)
         if runner not in self.m.runners:
             raise SandboxError(f"Unknown runner {runner!r}")
         if len(self.db.queued_tasks(sandbox_id)) >= MAX_QUEUED:
             raise InvalidTransition(f"The queue holds at most {MAX_QUEUED} tasks")
         tid = secrets.token_hex(6)
+        if attachments:
+            self.m.uploads.reserve(attachments, task_id=tid)
         self.db.insert_queued_task({"id": tid, "sandbox_id": sandbox_id, "prompt": prompt, "runner": runner,
                                     "timeout": timeout, "max_turns": max_turns,
                                     "continue_previous": int(continue_previous)})
@@ -55,6 +61,7 @@ class TaskQueue:
     def remove(self, sandbox_id: str, task_id: str, ip: str) -> dict[str, Any]:
         if not self.db.delete_queued_task(task_id, sandbox_id):
             raise NotFound("No such task in this sandbox's queue")
+        self.m.uploads.release_task(task_id)
         self.db.audit(ip, "queue.remove", sandbox_id, detail={"task": task_id})
         return self.view(sandbox_id)
 
@@ -125,7 +132,7 @@ class TaskQueue:
             try:
                 run = self.m.create(sandbox_id=sandbox_id, prompt=task["prompt"], runner=task["runner"],
                                     timeout=task["timeout"], max_turns=task["max_turns"], ip="queue",
-                                    continue_from=parent.id if parent else None)
+                                    continue_from=parent.id if parent else None, from_task=task["id"])
             except SandboxError as e:
                 reasons = getattr(e, "reasons", None)
                 self._pause(sandbox_id, f"Paused: couldn't start the next task: {' '.join(reasons) if reasons else e}")

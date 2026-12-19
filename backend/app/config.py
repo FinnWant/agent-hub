@@ -165,6 +165,12 @@ class Settings:
     # A mission's lead runs while its builders do: planning, builders, merges and a final review all
     # count against one clock, so it gets more time than a single run.
     mission_timeout_default: int = _int("MISSION_TIMEOUT_DEFAULT", 2 * 60 * 60)
+    # Attachments (uploads.py): screenshots and plain-text files sent with a prompt
+    upload_max_image: int = _int("UPLOAD_MAX_IMAGE", 20 * 2**20)     # bytes, before the image is rebuilt
+    upload_max_text: int = _int("UPLOAD_MAX_TEXT", 1 * 2**20)        # bytes
+    upload_max_pending: int = _int("UPLOAD_MAX_PENDING", 40)         # uploaded but not yet sent with a request
+    upload_ttl: int = _int("UPLOAD_TTL", 24 * 60 * 60)               # unsent uploads are deleted after this
+    run_max_attachments: int = _int("RUN_MAX_ATTACHMENTS", 10)
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)

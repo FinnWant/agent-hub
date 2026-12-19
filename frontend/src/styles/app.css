@@ -1450,6 +1450,115 @@ a.row:hover {
   color: var(--text-tertiary);
 }
 
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.composer.is-dropping {
+  border-color: var(--border-accent);
+  box-shadow: 0 0 0 1px var(--border-accent) inset;
+}
+
+/* Attachments: chips with a thumbnail or a file icon */
+.attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attach-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(100%, 280px);
+  min-width: 0;
+  padding: var(--space-1);
+  padding-right: var(--space-1-5);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.attach-chip.is-error {
+  border-color: var(--status-danger);
+  background: var(--status-danger-subtle);
+}
+
+.attach-chip.is-uploading .attach-thumb {
+  opacity: 0.55;
+}
+
+.attach-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.attach-link:hover .attach-name {
+  text-decoration: underline;
+}
+
+.attach-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.attach-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--text-tertiary);
+  background: var(--bg-raised);
+  border-radius: var(--radius-sm);
+}
+
+.attach-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attach-name {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.attach-meta {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.attach-chip.is-error .attach-meta {
+  color: var(--status-danger);
+}
+
+.attach-list.is-compact .attach-chip {
+  padding: 2px;
+}
+
+.run-head .attach-list {
+  margin-top: var(--space-2);
+}
+
 .composer-advanced {
   display: flex;
   gap: var(--space-3);
