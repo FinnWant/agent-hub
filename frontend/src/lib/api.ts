@@ -37,6 +37,8 @@ export interface Sandbox {
   team: boolean;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
+  /** Runs hidden from the list (housekeeping). */
+  archived_runs?: number;
 }
 
 export interface Quality {
@@ -88,12 +90,39 @@ export interface Attachment {
   created_at: number;
 }
 
+export interface SearchResult {
+  id: string;
+  sandbox_id: string;
+  sandbox_name: string | null;
+  title: string;
+  state: RunState;
+  role: string | null;
+  lead_run_id: string | null;
+  created_at: number;
+  finished_at: number | null;
+  pinned: boolean;
+  archived: boolean;
+  pr_url: string | null;
+  /** Where the words matched, a piece of that text, and the matched ranges in it. */
+  match: { field: string; text: string; marks: [number, number][] } | null;
+}
+
+export type TidyGroup = "merged" | "archived" | "leftovers" | "old";
+export interface TidyItem { run: string; what: string; title?: string; branch?: string; kind?: string }
+export interface TidyPlan { sandbox_id: string; note: string | null; count: number; groups: Record<TidyGroup, TidyItem[]> }
+
 export const attachmentUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}`;
 
 export interface Run {
   id: string;
   /** Files the owner attached to the prompt. */
   attachments?: Attachment[];
+  /** Housekeeping: the owner's name for it (null: the prompt's first line), pinned, archived, and
+   *  when Tidy up removed its branch. */
+  title?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  tidied_at?: number | null;
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
@@ -537,7 +566,15 @@ export const api = {
     approval_rules?: string; account?: string; quality?: QualityUpdate; team?: boolean }) =>
     request<Sandbox>("PATCH", `/sandboxes/${encodeURIComponent(id)}`, body),
   findings: (id: string) => request<Findings>("GET", `/sandboxes/${encodeURIComponent(id)}/findings`),
-  runs: (sandboxId: string) => request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`),
+  runs: (sandboxId: string, archived = false) =>
+    request<Run[]>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/runs${archived ? "?archived=true" : ""}`),
+  updateRun: (id: string, body: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    request<Run>("PATCH", `/runs/${encodeURIComponent(id)}`, body),
+  search: (q: string) => request<{ q: string; results: SearchResult[] }>("GET", `/search?q=${encodeURIComponent(q)}`),
+  tidyPlan: (sandboxId: string) => request<TidyPlan>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`),
+  tidy: (sandboxId: string, groups: TidyGroup[]) =>
+    request<{ done: Partial<Record<TidyGroup, number>>; plan: TidyPlan }>(
+      "POST", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`, { groups }),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
     max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission";
     attachments?: string[] }) =>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, attachmentUrl, type ApiError, type Attachment, type SystemInfo } from "../lib/api";
 import { Icon } from "./ui";
 
@@ -16,8 +16,6 @@ export interface Pending {
   name: string;
   kind: "image" | "text";
   size: number;
-  /** A local preview of an image while it uploads (object URL, revoked on removal). */
-  preview?: string;
   state: "uploading" | "ready" | "error";
   error?: string;
   upload?: Attachment;
@@ -40,9 +38,6 @@ export function useAttachments(system: SystemInfo | null) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
-  // Revoke local previews when the composer goes away.
-  useEffect(() => () => itemsRef.current.forEach((i) => i.preview && URL.revokeObjectURL(i.preview)), []);
-
   const patch = (key: string, change: Partial<Pending>) =>
     setItems((list) => list.map((i) => (i.key === key ? { ...i, ...change } : i)));
 
@@ -63,8 +58,7 @@ export function useAttachments(system: SystemInfo | null) {
         setItems((list) => [...list, { ...base, state: "error", error }]);
         return;
       }
-      const preview = kind === "image" ? URL.createObjectURL(file) : undefined;
-      setItems((list) => [...list, { ...base, preview }]);
+      setItems((list) => [...list, base]);
       api.upload(file, name).then(
         (upload) => patch(key, { state: "ready", upload, name: upload.name, size: upload.size }),
         (e) => patch(key, { state: "error", error: (e as ApiError).message }),
@@ -75,16 +69,12 @@ export function useAttachments(system: SystemInfo | null) {
   const remove = useCallback((key: string) => {
     const item = itemsRef.current.find((i) => i.key === key);
     if (!item) return;
-    if (item.preview) URL.revokeObjectURL(item.preview);
     if (item.upload) api.deleteUpload(item.upload.id).catch(() => undefined); // unsent: else it expires
     setItems((list) => list.filter((i) => i.key !== key));
   }, []);
 
   /** After the request went out: the files now belong to it, so nothing is deleted. */
-  const clear = useCallback(() => {
-    itemsRef.current.forEach((i) => i.preview && URL.revokeObjectURL(i.preview));
-    setItems([]);
-  }, []);
+  const clear = useCallback(() => setItems([]), []);
 
   return {
     items,
@@ -123,8 +113,8 @@ export function PendingAttachments({ items, onRemove }: { items: Pending[]; onRe
     <ul className="attach-list" aria-label="Attached files">
       {items.map((i) => (
         <li key={i.key} className={`attach-chip is-${i.state}`}>
-          {i.kind === "image" && (i.preview || i.upload)
-            ? <img className="attach-thumb" src={i.upload ? attachmentUrl(i.upload.id) : i.preview} alt="" />
+          {i.kind === "image" && i.upload
+            ? <img className="attach-thumb" src={attachmentUrl(i.upload.id)} alt="" />
             : <span className="attach-icon"><Icon name="file" size={14} /></span>}
           <span className="attach-text">
             <span className="attach-name" title={i.name}>{i.name}</span>

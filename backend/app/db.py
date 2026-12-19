@@ -203,7 +203,8 @@ CREATE TABLE IF NOT EXISTS uploads (
     sha256      TEXT NOT NULL,
     created_at  REAL NOT NULL,
     run_id      TEXT,
-    task_id     TEXT
+    task_id     TEXT,
+    position    INTEGER NOT NULL DEFAULT 0  -- order within its request, as the owner attached them
 );
 CREATE INDEX IF NOT EXISTS uploads_run ON uploads(run_id);
 CREATE INDEX IF NOT EXISTS uploads_task ON uploads(task_id);
@@ -259,6 +260,11 @@ MIGRATIONS = [
     ("runs", "task_id", "TEXT"),                 # a builder's task
     ("runs", "workdir", "TEXT"),                 # where it works if not /workspace (a builder's worktree)
     ("runs", "owns", "TEXT"),                    # JSON path patterns a builder may edit
+    ("runs", "title", "TEXT"),                   # the owner's name for it (None: from the prompt)
+    ("runs", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "archived", "INTEGER NOT NULL DEFAULT 0"),  # hidden from the list (housekeeping.py)
+    ("runs", "tidied_at", "REAL"),               # its branch was removed by Tidy up
+    ("uploads", "position", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
@@ -350,10 +356,16 @@ class Run:
     task_id: str | None = None
     workdir: str | None = None
     owns: str | None = None
+    title: str | None = None
+    pinned: bool = False
+    archived: bool = False
+    tidied_at: float | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
         self.team = bool(self.team)
+        self.pinned = bool(self.pinned)
+        self.archived = bool(self.archived)
 
     @property
     def active(self) -> bool:
@@ -431,7 +443,7 @@ class Database:
         return Run(**dict(row)) if row else None
 
     def list_runs(self, sandbox_id: str | None = None, states: tuple[str, ...] | None = None,
-                  limit: int = 50, builders: bool = False) -> list[Run]:
+                  limit: int = 50, builders: bool = False, archived: bool | None = None) -> list[Run]:
         """Runs, newest first. A mission's builders (orchestrator.py) only with `builders`: they
         belong to their lead's run, and "the sandbox's run" is never one of them."""
         q, args = "SELECT * FROM runs WHERE 1=1", []
@@ -443,6 +455,9 @@ class Database:
         if states:
             q += f" AND state IN ({', '.join('?' * len(states))})"
             args.extend(states)
+        if archived is not None:
+            q += " AND archived = ?"
+            args.append(int(archived))
         q += " ORDER BY created_at DESC LIMIT ?"
         args.append(limit)
         with self._lock:
@@ -574,6 +589,21 @@ class Database:
             self._conn.execute("INSERT INTO checkpoints (run_id, n, sha, ts, seq, files) VALUES (?, ?, ?, ?, ?, ?)",
                                (run_id, n, sha, time.time(), seq, json.dumps(files)))
 
+    def query(self, sql: str, args: list[Any]) -> list[sqlite3.Row]:
+        """A read-only SELECT (search.py builds it from fixed parts and passes values as args)."""
+        assert sql.lstrip().upper().startswith("SELECT")
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    def delete_checkpoints(self, run_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM checkpoints WHERE run_id = ?", (run_id,))
+
+    def count_runs(self, sandbox_id: str, archived: bool) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) FROM runs WHERE sandbox_id = ? AND lead_run_id IS NULL "
+                                      "AND archived = ?", (sandbox_id, int(archived))).fetchone()[0]
+
     def checkpoints(self, run_id: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM checkpoints WHERE run_id = ? ORDER BY n", (run_id,)).fetchall()
@@ -691,9 +721,10 @@ class Database:
                                       "AND created_at < ?", (before,)).fetchall()
         return [dict(r) for r in rows]
 
-    def bind_upload(self, upload_id: str, run_id: str | None, task_id: str | None) -> None:
+    def bind_upload(self, upload_id: str, run_id: str | None, task_id: str | None, position: int = 0) -> None:
         with self._lock:
-            self._conn.execute("UPDATE uploads SET run_id = ?, task_id = ? WHERE id = ?", (run_id, task_id, upload_id))
+            self._conn.execute("UPDATE uploads SET run_id = ?, task_id = ?, position = ? WHERE id = ?",
+                               (run_id, task_id, position, upload_id))
 
     def rebind_task_uploads(self, task_id: str, run_id: str | None) -> None:
         """A queued task's uploads go to the run it became (or back to waiting, run_id None)."""
@@ -703,13 +734,18 @@ class Database:
 
     def run_uploads(self, run_id: str) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM uploads WHERE run_id = ? ORDER BY created_at, id",
+            rows = self._conn.execute("SELECT * FROM uploads WHERE run_id = ? ORDER BY position, created_at",
                                       (run_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    def orphan_task_uploads(self, live_task_ids: set[str]) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM uploads WHERE task_id IS NOT NULL").fetchall()
+        return [dict(r) for r in rows if r["task_id"] not in live_task_ids]
+
     def task_uploads(self, task_id: str) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM uploads WHERE task_id = ? ORDER BY created_at, id",
+            rows = self._conn.execute("SELECT * FROM uploads WHERE task_id = ? ORDER BY position, created_at",
                                       (task_id,)).fetchall()
         return [dict(r) for r in rows]
 

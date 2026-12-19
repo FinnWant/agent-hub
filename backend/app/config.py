@@ -171,6 +171,8 @@ class Settings:
     upload_max_pending: int = _int("UPLOAD_MAX_PENDING", 40)         # uploaded but not yet sent with a request
     upload_ttl: int = _int("UPLOAD_TTL", 24 * 60 * 60)               # unsent uploads are deleted after this
     run_max_attachments: int = _int("RUN_MAX_ATTACHMENTS", 10)
+    tidy_archive_days: int = _int("TIDY_ARCHIVE_DAYS", 30)          # Tidy up offers to archive older runs
+    housekeeping_interval: int = _int("HOUSEKEEPING_INTERVAL", 60 * 60)  # seconds; 0: no background pass
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)

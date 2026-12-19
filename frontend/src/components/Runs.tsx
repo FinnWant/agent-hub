@@ -11,6 +11,7 @@ import { LogBar, useLogPrefs } from "./LogLayout";
 import { useRunEvents } from "../lib/useRunEvents";
 import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
+import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 
 const ACTIVE: RunState[] = ["queued", "running"];
@@ -49,17 +50,20 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   const setSelected = (rid: string) => rid !== picked && navigate(withQuery({ run: rid }));
   const [continuing, setContinuing] = useState<Run | null>(null);
   const [queue, setQueue] = useState<TaskQueue | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [tidying, setTidying] = useState(false);
   const toast = useToast();
 
   const reload = useCallback(async () => {
     try {
-      const [list, q] = await Promise.all([api.runs(sb.id), api.queue(sb.id)]);
-      setRuns(list);
+      const [list, q] = await Promise.all([api.runs(sb.id, showArchived), api.queue(sb.id)]);
+      // Pinned runs first; otherwise newest first, as the server sends them.
+      setRuns([...list.filter((r) => r.pinned), ...list.filter((r) => !r.pinned)]);
       setQueue(q);
     } catch (e) {
       toast("error", (e as Error).message);
     }
-  }, [sb.id, toast]);
+  }, [sb.id, toast, showArchived]);
   const onQueue = (q: TaskQueue) => {
     setQueue(q);
     if (q.started) started(q.started);
@@ -94,7 +98,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     }
   };
   const selected = picked ?? runs?.[0]?.id ?? null;
-  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch) ?? null;
+  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at) ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
   // A mission's builders aren't in the list (they belong to their lead's run): fetch one when opened.
   const [linked, setLinked] = useState<Run | null>(null);
@@ -115,15 +119,29 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
         )}
         <div className="runs-side-tools">
           <LedgerButton sandboxId={sb.id} disabled={sb.state !== "running"} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTidying(true)}
+            title="Remove merged branches and leftovers of finished runs, and archive old runs">
+            <Icon name="broom" size={14} /> Tidy up
+          </button>
+          {(showArchived || (sb.archived_runs ?? 0) > 0) && (
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showArchived}
+              onClick={() => { setShowArchived((v) => !v); setRuns(null); }}>
+              <Icon name="archive" size={14} /> {showArchived ? "Back to runs" : `Archived (${sb.archived_runs})`}
+            </button>
+          )}
         </div>
+        {tidying && <TidyDialog sandboxId={sb.id} onClose={() => setTidying(false)} onDone={reload} />}
         <div className="runs-history" role="listbox" aria-label="Runs">
-          {runs?.length === 0 && <p className="muted" style={{ padding: "8px 4px", margin: 0 }}>No runs yet.</p>}
+          {runs?.length === 0 && (
+            <p className="muted" style={{ padding: "8px 4px", margin: 0 }}>{showArchived ? "No archived runs." : "No runs yet."}</p>
+          )}
           {runs?.map((r) => (
             <button key={r.id} role="option" aria-selected={r.id === selected} className="run-item"
               onClick={() => setSelected(r.id)}>
               <span className="run-item-top">
                 <span className={`dot run-dot-${r.state}`} aria-hidden />
-                <span className="run-item-prompt">{r.prompt.split("\n")[0]}</span>
+                <span className="run-item-prompt">{runTitle(r)}</span>
+                {r.pinned && <span className="run-item-pin" title="Pinned"><Icon name="pin" size={12} /></span>}
               </span>
               <span className="run-item-meta">
                 {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
@@ -608,7 +626,8 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
             <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
           </p>
         )}
-        <RunPrompt text={run.prompt} />
+        <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }} />
+        {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
         <AttachmentList items={run.attachments} />
         <div className="run-meta mono">
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}

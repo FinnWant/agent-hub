@@ -176,6 +176,9 @@ class RunManager:
         from .uploads import Uploads
 
         self.uploads = Uploads(db)
+        from .housekeeping import Housekeeping
+
+        self.housekeeping = Housekeeping(self)
         self.lanes = Lanes(self)
         self.orchestrator = Orchestrator(self)
 
@@ -240,7 +243,7 @@ class RunManager:
         """The newest succeeded run of the sandbox that committed something: by default a new run
         builds on its work (unless that's in the base branch already, see workspace.prepare)."""
         for r in self.db.list_runs(sandbox_id=sandbox_id, limit=50):
-            if r.state == "succeeded" and r.commit_sha and r.branch:
+            if r.state == "succeeded" and r.commit_sha and r.branch and not r.archived and not r.tidied_at:
                 return r
         return None
 
@@ -261,6 +264,8 @@ class RunManager:
             on = self.db.get_run(build_on)
             if on is None or on.sandbox_id != sandbox_id or not on.branch:
                 raise NotFound("No such run in this sandbox to build on")
+            if on.tidied_at:
+                raise InvalidTransition("That run's branch was removed by Tidy up; start fresh instead")
             built_on = on.id
         elif continue_from is None and not fresh:
             on = self.latest_work(sandbox_id)
@@ -273,6 +278,9 @@ class RunManager:
                 raise InvalidTransition("That run is still going; send it a message instead")
             if not parent.base_branch or not parent.branch:
                 raise InvalidTransition("That run never got as far as its branch, so there's nothing to continue")
+            if parent.tidied_at:
+                raise InvalidTransition("That run's branch was removed by Tidy up, so it can't be continued; "
+                                        "start a new run instead")
             if parent.runner != runner:
                 raise InvalidTransition("A run can only be continued by the same agent")
         if mission and runner != "claude-code":
@@ -552,6 +560,8 @@ class RunManager:
             raise InvalidTransition("Stop the run before rewinding it")
         if active := self.active_for(run.sandbox_id):
             raise InvalidTransition(f"Run {active.id} is going in this sandbox")
+        if run.tidied_at:
+            raise InvalidTransition("That run's branch was removed by Tidy up")
         cp = next((c for c in self.db.checkpoints(run_id) if c["n"] == n), None)
         if cp is None:
             raise NotFound("No such checkpoint")

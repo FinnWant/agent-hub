@@ -217,7 +217,7 @@ class Uploads:
             f.write(c.data)
         row = {"id": uid, "name": safe_name(name, c.ext), "kind": c.kind, "mime": c.mime, "size": len(c.data),
                "orig_size": len(data), "sha256": hashlib.sha256(c.data).hexdigest(), "created_at": time.time(),
-               "run_id": None, "task_id": None}
+               "run_id": None, "task_id": None, "position": 0}
         self.db.insert_upload(row)
         return row
 
@@ -251,8 +251,8 @@ class Uploads:
             if row["run_id"] or row["task_id"]:
                 raise UploadError(f"{row['name']} is already attached to another request")
             rows.append(row)
-        for row in rows:
-            self.db.bind_upload(row["id"], run_id=run_id, task_id=task_id)
+        for n, row in enumerate(rows):
+            self.db.bind_upload(row["id"], run_id=run_id, task_id=task_id, position=n)
         return rows
 
     def move_task_to_run(self, task_id: str, run_id: str) -> None:

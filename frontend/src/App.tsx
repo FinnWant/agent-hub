@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler, type Health } from "./lib/api";
 import { match, navigate, usePath, useLinkInterception } from "./lib/router";
 import { Icon, ToastProvider } from "./components/ui";
@@ -10,6 +10,7 @@ import { NeedsYou, usePendingRequests } from "./components/Requests";
 import SidebarActivity from "./components/SidebarActivity";
 import NotificationsDialog, { useHubEvents } from "./components/Notifications";
 import { installExternalLinkHandler, registerServiceWorker } from "./lib/notifications";
+import SearchDialog, { SEARCH_KEY, useSearchShortcut } from "./components/Search";
 
 registerServiceWorker();
 installExternalLinkHandler();
@@ -35,6 +36,9 @@ export default function App() {
   const [auth, setAuth] = useState<AuthState>("checking");
   const [health, setHealth] = useState<Health | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  useSearchShortcut(openSearch);
   const path = usePath();
   useLinkInterception();
 
@@ -71,6 +75,10 @@ export default function App() {
             <span className="brand-mark" aria-hidden />
             <span>Kiln</span>
           </a>
+          <button type="button" className="nav-item nav-search" onClick={openSearch} aria-label="Search runs">
+            <Icon name="search" /> <span className="nav-label">Search</span>
+            <span className="nav-kbd hide-sm" aria-hidden>{SEARCH_KEY}</span>
+          </button>
           <a href="/" className="nav-item" aria-current={route.name === "home" || route.name === "sandbox" ? "page" : undefined}>
             <Icon name="box" /> <span className="nav-label">Sandboxes</span>
           </a>
@@ -113,6 +121,7 @@ export default function App() {
       </div>
       <HubEvents />
       {notifOpen && <NotificationsDialog onClose={() => setNotifOpen(false)} />}
+      {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} />}
     </ToastProvider>
   );
 }

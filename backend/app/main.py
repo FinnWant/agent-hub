@@ -86,8 +86,10 @@ async def lifespan(app: FastAPI):
     app.state.monitor = Monitor(svc)
     task = asyncio.create_task(app.state.monitor.run()) if config.settings.stats_interval > 0 else None
     lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
+    every = config.settings.housekeeping_interval
+    tidy = asyncio.create_task(app.state.runs.housekeeping.run_forever(every)) if every > 0 else None
     yield
-    for t in (task, lanes):
+    for t in (task, lanes, tidy):
         if t:
             t.cancel()
 
@@ -303,6 +305,7 @@ def sandbox_out(sb: Sandbox, runs: RunManager | None = None, monitor: Monitor | 
         last = runs.db.list_runs(sandbox_id=sb.id, limit=1)
         d["last_run"] = ({"id": last[0].id, "state": last[0].state, "created_at": last[0].created_at,
                           "finished_at": last[0].finished_at} if last else None)
+        d["archived_runs"] = runs.db.count_runs(sb.id, archived=True)
     return d
 
 
@@ -699,9 +702,50 @@ class StartRun(BaseModel):
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
-def list_runs(sandbox_id: str, _: Admin, svc: Svc, runs: Runs, limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+def list_runs(sandbox_id: str, _: Admin, svc: Svc, runs: Runs,
+              limit: int = Query(50, ge=1, le=200), archived: bool = False) -> list[dict]:
+    """The sandbox's runs, newest first; the archived ones (a count is on the sandbox) only with
+    `archived=true`."""
     svc.get(sandbox_id)
-    return [run_out(r) for r in runs.db.list_runs(sandbox_id=sandbox_id, limit=limit)]
+    return [run_out(r) for r in runs.db.list_runs(sandbox_id=sandbox_id, limit=limit, archived=archived)]
+
+
+@app.get("/api/search")
+def search(_: Admin, runs: Runs, q: str = Query(..., min_length=1, max_length=200),
+           limit: int = Query(30, ge=1, le=100), sandbox_id: str | None = Query(None, max_length=40)) -> dict:
+    """Runs whose title, prompt, report, error, branch, pull request or sandbox name has every word."""
+    from .search import search_runs
+
+    return {"q": q, "results": search_runs(runs.db, q, limit=limit, sandbox_id=sandbox_id)}
+
+
+class RunUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    pinned: bool | None = None
+    archived: bool | None = None
+
+
+@app.patch("/api/runs/{run_id}")
+def update_run(run_id: str, body: RunUpdate, _: Admin, request: Request, runs: Runs) -> dict:
+    """Rename, pin or archive a run (housekeeping.py). An empty title goes back to the prompt's."""
+    return run_out(runs.housekeeping.update_run(run_id, auth.client_ip(request), title=body.title,
+                                                pinned=body.pinned, archived=body.archived))
+
+
+class TidyBody(BaseModel):
+    groups: list[Literal["merged", "archived", "leftovers", "old"]] = Field(min_length=1, max_length=4)
+
+
+@app.get("/api/sandboxes/{sandbox_id}/tidy")
+async def tidy_plan(sandbox_id: str, _: Admin, runs: Runs) -> dict:
+    """What Tidy up would remove or archive, by group; nothing is changed."""
+    return await asyncio.to_thread(runs.housekeeping.plan, sandbox_id)
+
+
+@app.post("/api/sandboxes/{sandbox_id}/tidy")
+async def tidy_apply(sandbox_id: str, body: TidyBody, _: Admin, request: Request, runs: Runs) -> dict:
+    """Do the chosen groups of the plan, worked out again now."""
+    return await asyncio.to_thread(runs.housekeeping.apply, sandbox_id, body.groups, auth.client_ip(request))
 
 
 @app.post("/api/sandboxes/{sandbox_id}/runs", status_code=201)
