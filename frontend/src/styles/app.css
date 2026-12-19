@@ -3383,6 +3383,7 @@ a.row:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* a scroll bar appearing doesn't change the width the tree fits into */
   padding: var(--space-6) var(--space-4);
 }
 

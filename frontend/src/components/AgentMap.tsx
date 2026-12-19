@@ -245,8 +245,19 @@ export function AgentMap({ run, events, active, system, onOpen }: {
   );
 }
 
-/** Shrinks a wide or tall team to fit the pane (down to MIN_SCALE; below that it scrolls sideways). */
+/** The smallest scale the tree is shrunk to; a wider team scrolls sideways. */
 const MIN_SCALE = 0.7;
+// Growing back waits this long, so an agent that appears and leaves again (a reviewer, a scout)
+// doesn't make the tree shrink and grow in a burst.
+const GROW_DELAY = 1200;
+
+/** Scale the tree down to the box's width (never up, never below MIN_SCALE; then it scrolls).
+ *  Only the width counts: every card has a fixed width, so the tree's width changes only when
+ *  agents come or go. Its height changes whenever a card's text wraps differently (several times a
+ *  second in a busy mission), so fitting the height made the tree zoom in and out; it scrolls
+ *  instead. The scroll box keeps room for its scroll bar (scrollbar-gutter), so a scroll bar
+ *  appearing can't change the width and start a loop. Shrinking happens at once, growing after
+ *  GROW_DELAY, and the scale moves in steps of 2%. */
 function useFit() {
   const boxRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLUListElement>(null);
@@ -255,28 +266,46 @@ function useFit() {
     const box = boxRef.current;
     const tree = treeRef.current;
     if (!box || !tree) return;
-    const measure = () => {
+    let current = 1;
+    let grow = 0;
+    const compute = () => {
       // offsetWidth/offsetHeight ignore the transform: the tree's natural size, however it's scaled.
       const w = tree.offsetWidth;
       const h = tree.offsetHeight;
-      let scale = 1;
-      if (!window.matchMedia?.("(max-width: 760px)").matches) { // a phone: an indented list, no scaling
+      let target = 1;
+      if (w > 0 && !window.matchMedia?.("(max-width: 760px)").matches) { // a phone: an indented list, no scaling
         const style = getComputedStyle(box);
         const roomW = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const roomH = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-        scale = Math.max(MIN_SCALE, Math.min(1, roomW / w));
-        // Shrink to fit the height only a little; past that, scrolling keeps the text readable.
-        const tall = roomH / h;
-        if (tall < scale && tall >= 0.85) scale = tall;
+        target = Math.max(MIN_SCALE, Math.min(1, Math.floor((roomW / w) * 50) / 50));
       }
-      setFit((old) => (Math.abs(old.scale - scale) > 0.01 || Math.abs(old.w - w) > 1 || Math.abs(old.h - h) > 1
-        ? { scale, w, h } : old));
+      return { target, w, h };
+    };
+    const apply = (scale: number, w: number, h: number) => {
+      current = scale;
+      setFit((old) => (old.scale === scale && Math.abs(old.w - w) <= 1 && Math.abs(old.h - h) <= 1
+        ? old : { scale, w, h }));
+    };
+    const measure = () => {
+      const { target, w, h } = compute();
+      window.clearTimeout(grow);
+      if (target <= current) {
+        apply(target, w, h);
+        return;
+      }
+      apply(current, w, h);
+      grow = window.setTimeout(() => {
+        const next = compute();
+        if (next.target > current) apply(next.target, next.w, next.h);
+      }, GROW_DELAY);
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(box);
     ro.observe(tree);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(grow);
+    };
   }, []);
   return { boxRef, treeRef, fit };
 }
