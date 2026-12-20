@@ -13,7 +13,7 @@ class Template:
     description: str
     preview_port: int
     check_hint: str = ""  # a typical checks command, suggested (never set) in the UI
-    # Suggested quality gates (quality.py), also never set: a fuller checks profile (lint, types,
+    # Suggested quality gates, also never set: a fuller checks profile (lint, types,
     # duplicate code, the dependency rule, tests), a fast check per edit, a coverage command
     # and its report, and where acceptance tests usually live.
     quality_hints: dict[str, str] = field(default_factory=dict, hash=False, compare=False)

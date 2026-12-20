@@ -68,8 +68,6 @@ class SandboxService:
         self.on_problem: Callable[[Sandbox, str], None] | None = None
         self._stopping: set[str] = set()  # sandboxes you're stopping/destroying: not a problem
 
-    # ---- queries -----------------------------------------------------------
-
     def get(self, sandbox_id: str) -> Sandbox:
         sb = self.db.get_sandbox(sandbox_id)
         if sb is None or sb.state == "destroyed":
@@ -129,8 +127,6 @@ class SandboxService:
     def blockers(self, memory: int, exclude: str | None = None) -> list[str]:
         running = [sb.memory for sb in self.running() if sb.id != exclude]
         return start_blockers(memory, running, self.host_state())
-
-    # ---- commands ----------------------------------------------------------
 
     def create(self, *, name: str, template: str, repo_url: str | None, base_branch: str | None,
                memory: int | None, cpus: float | None, ip: str) -> Sandbox:
@@ -239,7 +235,7 @@ class SandboxService:
                         account: str | None = None, quality: dict | None = None,
                         team: bool | None = None) -> Sandbox:
         """verify_cmd: None leaves it, "" removes the checks. quality: the fields given change
-        (protected is text, one pattern per line; see quality.py)."""
+        (protected is text, one pattern per line)."""
         sb = self.get(sandbox_id)
         changes: dict = {}
         if allow_push is not None and allow_push != sb.allow_push:
@@ -287,8 +283,6 @@ class SandboxService:
             self.db.update_sandbox(sb, **changes)
             self.db.audit(ip, "sandbox.settings", sb.id, detail=changes)
         return sb
-
-    # ---- terminals -----------------------------------------------------------
 
     def reserve_terminal(self, sandbox_id: str, ip: str) -> Sandbox:
         """Check the sandbox can take a shell and claim one of the global terminal slots.

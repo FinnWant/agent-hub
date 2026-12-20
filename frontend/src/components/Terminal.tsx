@@ -113,7 +113,6 @@ export default function Terminal({ sandboxId, running }: { sandboxId: string; ru
     };
   }, [sandboxId]);
 
-  // Create the terminal once per sandbox.
   useEffect(() => {
     const term = new XTerm({
       theme: THEME,
@@ -191,7 +190,6 @@ export default function Terminal({ sandboxId, running }: { sandboxId: string; ru
     };
   }, [sandboxId]);
 
-  // (Re)connect when the sandbox is running.
   useEffect(() => {
     if (running) connect();
     else {

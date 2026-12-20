@@ -82,7 +82,6 @@ class Settings:
     docker_host: str = os.getenv("DOCKER_HOST", "")
     network_name: str = os.getenv("SANDBOX_NETWORK", "agent-sandboxes")
     image_version: str = os.getenv("IMAGE_VERSION", "3")
-    # "runc" today; "runsc" (gVisor) later is a one-line change.
     container_runtime: str = os.getenv("CONTAINER_RUNTIME", "")
 
     # Auth. Everything stays locked until both are set (python -m app.set_password).
@@ -111,11 +110,9 @@ class Settings:
     io_read_bps: int = _size("SANDBOX_IO_READ_BPS", "200m")
     io_write_bps: int = _size("SANDBOX_IO_WRITE_BPS", "100m")
 
-    # Resource monitoring
     stats_interval: int = _int("STATS_INTERVAL", 15)               # seconds, memory use
     workspace_size_interval: int = _int("WORKSPACE_SIZE_INTERVAL", 300)  # seconds, du of /workspace
 
-    # Exec endpoint
     exec_timeout_default: int = _int("EXEC_TIMEOUT_DEFAULT", 60)
     exec_timeout_max: int = _int("EXEC_TIMEOUT_MAX", 600)
     exec_output_limit: int = _int("EXEC_OUTPUT_LIMIT", 64 * 1024)
@@ -124,18 +121,17 @@ class Settings:
     max_terminals: int = _int("MAX_TERMINALS", 4)
     terminal_idle_timeout: int = _int("TERMINAL_IDLE_TIMEOUT", 3600)
 
-    # Agent runs
     run_timeout_default: int = _int("RUN_TIMEOUT_DEFAULT", 30 * 60)
     # Checks (a sandbox's verify command): how long one may take, and how many times a run's
     # agent is sent back to fix failing checks before it may stop anyway.
     verify_timeout: int = _int("VERIFY_TIMEOUT", 10 * 60)
     verify_max_repairs: int = _int("VERIFY_MAX_REPAIRS", 3)
-    # Quality gates (quality.py): how long a fast check after an edit may take, and in how many
+    # Quality gates: how long a fast check after an edit may take, and in how many
     # runs the same problem must come up before it counts as recurring (and the owner is asked
     # to turn it into a check).
     fast_check_timeout: int = _int("FAST_CHECK_TIMEOUT", 60)
     correction_threshold: int = _int("CORRECTION_THRESHOLD", 2)
-    # Owner requests (owner.py): how long an approval waits before it is denied, how long a run
+    # Owner requests: how long an approval waits before it is denied, how long a run
     # over its budget waits before it is stopped, how long `kiln-ask` waits before the agent
     # carries on (a later answer arrives as a message), and how often usage is read.
     approval_timeout: int = _int("APPROVAL_TIMEOUT", 10 * 60)
@@ -154,18 +150,18 @@ class Settings:
     run_max_turns_max: int = _int("RUN_MAX_TURNS_MAX", 500)
     run_max_events: int = _int("RUN_MAX_EVENTS", 20_000)  # per run; later output is dropped
     agent_model: str = os.getenv("AGENT_MODEL", "")  # empty = the CLI's default model
-    # Teams (team.py): the lead's model and effort ("" = the CLI's default), and the helpers' models.
+    # Teams: the lead's model and effort ("" = the CLI's default), and the helpers' models.
     team_lead_model: str = os.getenv("TEAM_LEAD_MODEL", "opus")
     team_lead_effort: str = os.getenv("TEAM_LEAD_EFFORT", "")
     team_scout_model: str = os.getenv("TEAM_SCOUT_MODEL", "haiku")
     team_reviewer_model: str = os.getenv("TEAM_REVIEWER_MODEL", "sonnet")
-    # Missions (orchestrator.py): builders' model, how many at once, how many tasks a plan may have
+    # Missions: builders' model, how many at once, how many tasks a plan may have
     # and from how many tasks the owner approves the plan first.
     team_builder_model: str = os.getenv("TEAM_BUILDER_MODEL", "sonnet")
     # A mission's lead runs while its builders do: planning, builders, merges and a final review all
     # count against one clock, so it gets more time than a single run.
     mission_timeout_default: int = _int("MISSION_TIMEOUT_DEFAULT", 2 * 60 * 60)
-    # Attachments (uploads.py): screenshots and plain-text files sent with a prompt
+    # Attachments: screenshots and plain-text files sent with a prompt
     upload_max_image: int = _int("UPLOAD_MAX_IMAGE", 20 * 2**20)     # bytes, before the image is rebuilt
     upload_max_text: int = _int("UPLOAD_MAX_TEXT", 1 * 2**20)        # bytes
     upload_max_pending: int = _int("UPLOAD_MAX_PENDING", 40)         # uploaded but not yet sent with a request
@@ -188,11 +184,11 @@ class Settings:
     claude_code_oauth_token: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN", "")
     # A second Claude subscription (optional): another lane, never a pool. Each sandbox uses one
     # account; a run on an account at its usage limit waits for the reset, it never moves to the
-    # other account (accounts.py).
+    # other account.
     claude_code_oauth_token_2: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN_2", "")
     github_token: str = os.getenv("GITHUB_TOKEN", "")
     # Or a GitHub App (preferred; python -m app.set_github_app): Kiln makes a token per clone, push
-    # or pull request, for that one repository, expiring within an hour (github_auth.py).
+    # or pull request, for that one repository, expiring within an hour.
     # GITHUB_APP_KEY is the app's private key, base64 of the .pem, on one line.
     github_app_id: str = os.getenv("GITHUB_APP_ID", "")
     github_app_key: str = os.getenv("GITHUB_APP_KEY", "")
@@ -200,10 +196,8 @@ class Settings:
     # Built web UI (frontend/dist); served at / when present.
     frontend_dir: Path = Path(os.getenv("FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend" / "dist")))
 
-    # Storage / modes
     db_path: Path = Path(os.getenv("DB_PATH", "data/agent-hub.db")).expanduser()
     demo_mode: bool = _bool("DEMO_MODE", False)
-
 
     @property
     def claude_tokens(self) -> dict[str, str]:

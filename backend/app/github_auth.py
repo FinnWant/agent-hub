@@ -73,9 +73,6 @@ def configured() -> bool:
     return mode() is not None
 
 
-# ---- the app's own identity --------------------------------------------------------------
-
-
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
@@ -139,9 +136,6 @@ def app_info() -> dict[str, Any]:
         msg = data.get("message") if isinstance(data, dict) else None
         raise GitHubAuthError(f"GitHub didn't accept the app's ID and key ({status}: {msg or 'no detail'})")
     return data
-
-
-# ---- per-repository tokens ---------------------------------------------------------------
 
 
 @dataclass

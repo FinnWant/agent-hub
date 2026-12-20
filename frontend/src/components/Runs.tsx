@@ -41,8 +41,6 @@ function duration(run: Run, now: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
-/* ---------------------------------------------------------------- Panel */
-
 export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo | null }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   // The open run is in the URL (?run=), so Back returns to the run you were reading before.
@@ -175,8 +173,6 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     </div>
   );
 }
-
-/* ---------------------------------------------------------------- Composer */
 
 function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue, onStarted, onQueued }: {
   sb: Sandbox;
@@ -381,8 +377,6 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   );
 }
 
-/* ---------------------------------------------------------------- Queue */
-
 function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onChange: (q: TaskQueue) => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -438,8 +432,6 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
     </div>
   );
 }
-
-/* ---------------------------------------------------------------- Live run */
 
 function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system }: {
   initial: Run;

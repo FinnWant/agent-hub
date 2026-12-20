@@ -1,11 +1,11 @@
-"""Teams: a lead agent with helpers, in one Claude Code process (Phase 2 of the multi-agent plan).
+"""Teams: a lead agent with helpers, in one Claude Code process.
 
-With a sandbox's team setting on, the run's agent is a lead (TEAM_LEAD_MODEL, Opus by default)
+With a sandbox's team setting on, the run's agent is a lead (TEAM_LEAD_MODEL)
 that can hand work to Claude Code subagents defined by Kiln's role cards:
 
-  scout     Haiku, read-only: one question about the code, tests or logs; answers with file:line
+  scout     read-only, a small model: one question about the code, tests or logs; answers with file:line
             evidence, so the reading happens in a cheap context and stays there.
-  reviewer  Sonnet, read-only: gate 2. Reviews the run's diff against the request and ends with a
+  reviewer  read-only: gate 2. Reviews the run's diff against the request and ends with a
             verdict line. Kiln reads the verdict, not the lead's account of it.
 
 The lead writes the code itself; helpers don't edit. Delegation goes one level deep (subagents
@@ -58,10 +58,6 @@ def role_name(subagent_type: str) -> str:
     """kiln-team:scout -> scout; Claude Code's own types (Explore, general-purpose) as they are."""
     return (subagent_type or "helper").split(":")[-1][:40]
 
-
-# ---------------------------------------------------------------------------
-# Role cards and skills
-# ---------------------------------------------------------------------------
 
 def _card(name: str, description: str, model: str, effort: str, tools: str, max_turns: int, body: str) -> str:
     return (f"---\nname: {name}\ndescription: {description}\nmodel: {model}\neffort: {effort}\n"
@@ -233,10 +229,6 @@ def lead_prompt(start_sha: str | None, mission: bool = False) -> str:
     return text
 
 
-# ---------------------------------------------------------------------------
-# Gate 2: the reviewer's verdict on exactly the current work
-# ---------------------------------------------------------------------------
-
 def _texts(obj: Any) -> list[str]:
     if isinstance(obj, str):
         return [obj]
@@ -347,10 +339,6 @@ def team_hooks() -> list:
     return [HookHandler("PostToolUse", review_returned, wait=150, matcher="|".join(AGENT_TOOLS),
                         applies=lambda run: bool(run.team))]
 
-
-# ---------------------------------------------------------------------------
-# The helper tree, from the run's events
-# ---------------------------------------------------------------------------
 
 def helper_started(manager: RunManager, run: Run, event: dict[str, Any]) -> None:
     if not run.mission_id:

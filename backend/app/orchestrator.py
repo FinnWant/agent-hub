@@ -12,7 +12,7 @@ The agents talk to Kiln with the `kiln` command (hooks.KILN_SCRIPT), over the sa
 hooks: Kiln runs the command and prints the result. Authority is by role: only the lead plans,
 delegates, merges and decides; a builder asks and reports.
 
-A task is a row in the `tasks` table (missions.py) with id "<lead run>:<key>"; its brief holds the
+A task is a row in the `tasks` table with id "<lead run>:<key>"; its brief holds the
 plan's fields, the builder runs it had and its accepted report. States:
 
     proposed   in a plan the owner hasn't approved yet (plans of more than MISSION_PLAN_GATE tasks)
@@ -25,7 +25,7 @@ plan's fields, the builder runs it had and its accepted report. States:
     merged     in the lead's branch
     cancelled
 
-Questions, answers, decisions and notes go in `mission_log` (db.py): builders' questions are Q-n,
+Questions, answers, decisions and notes go in `mission_log`: builders' questions are Q-n,
 the lead's decisions D-n; decisions in force go to every builder started later.
 """
 
@@ -81,10 +81,6 @@ def mins(seconds: float) -> str:
 class ToolError(Exception):
     """A `kiln` command that can't be done: the message goes back to the agent."""
 
-
-# ---------------------------------------------------------------------------
-# Prompts
-# ---------------------------------------------------------------------------
 
 MISSION_PROMPT = """
 
@@ -164,10 +160,6 @@ def builder_prompt(spec: RunSpec) -> str:
     return (BUILDER_PROMPT.replace("@WORKDIR@", spec.workdir).replace("@BRANCH@", spec.branch)
             .replace("@START@", spec.start_sha or "(its start commit)").replace("@STYLE@", REPORT_STYLE))
 
-
-# ---------------------------------------------------------------------------
-# The plan
-# ---------------------------------------------------------------------------
 
 def _text(task: dict[str, Any], name: str, limit: int = MAX_TEXT, required: bool = True) -> str:
     v = task.get(name, "")
@@ -289,10 +281,6 @@ def render_brief(spec: dict[str, Any], decisions: list[dict[str, Any]], note: st
     return text + "When it's done: review, `kiln report`, and a short summary (see your instructions)."
 
 
-# ---------------------------------------------------------------------------
-# The orchestrator
-# ---------------------------------------------------------------------------
-
 HELP = {
     "lead": ("kiln plan FILE.json        record the task plan (see your instructions)\n"
              "kiln delegate T1 [T2 ...]  start builders for planned tasks\n"
@@ -321,8 +309,6 @@ class Orchestrator:
         self.db = manager.db
         self._merge_locks: dict[str, asyncio.Lock] = {}
         self._nags: dict[str, int] = {}
-
-    # ---- tasks -----------------------------------------------------------------
 
     def tasks(self, lead: Run) -> list[dict[str, Any]]:
         out = []
@@ -382,8 +368,6 @@ class Orchestrator:
                 "limits": {"builders": config.settings.mission_max_builders,
                            "tasks": config.settings.mission_max_tasks, "plan_gate": config.settings.mission_plan_gate}}
 
-    # ---- telling agents ----------------------------------------------------------
-
     def event(self, lead: Run, text: str, **extra: Any) -> None:
         self.db.add_mission_log(lead.id, "event", "kiln", text[:MAX_TEXT], task=extra.get("task"))
         self.m.emit(lead, {"type": "log", "kind": "mission", "text": text, **extra})
@@ -401,8 +385,6 @@ class Orchestrator:
 
     def _builder_of(self, lead: Run, task: dict[str, Any]) -> Run | None:
         return self.db.get_run(task["runs"][-1]) if task["runs"] else None
-
-    # ---- the `kiln` command ----------------------------------------------------------
 
     async def tool(self, run: Run, call: HookCall) -> HookReply:
         parts = str(call.payload.get("_text") or "").split("\0")
@@ -496,8 +478,6 @@ class Orchestrator:
             return json.loads(raw.decode("utf-8"))
         except ValueError as e:
             raise ToolError(f"{full} isn't valid JSON: {e}") from None
-
-    # ---- lead: plan, delegate, merge ---------------------------------------------------
 
     async def plan(self, lead: Run, data: Any) -> str:
         s = config.settings
@@ -737,8 +717,6 @@ class Orchestrator:
         self.event(lead, f"Cancelled {key}", task=key)
         return f"Cancelled {key}."
 
-    # ---- questions and decisions ----------------------------------------------------------
-
     async def answer(self, lead: Run, ref: str, text: str) -> str:
         m = re.fullmatch(r"Q-?(\d{1,5})", ref.strip(), re.I)
         if not m:
@@ -786,8 +764,6 @@ class Orchestrator:
                 + " Its answer will reach you as a message. Carry on meanwhile with what doesn't depend on it, "
                 "or with a sensible assumption (say which in your report).")
 
-    # ---- builder: report --------------------------------------------------------------
-
     async def report(self, lead: Run, builder: Run, data: Any) -> str:
         from .quality import changed_paths
 
@@ -824,8 +800,6 @@ class Orchestrator:
             self._set(task, report=rep)
         self.event(lead, f"{builder.task_id} reported: {rep['summary'][:300]}", task=builder.task_id)
         return "Report accepted. Finish with your summary."
-
-    # ---- stopping ----------------------------------------------------------------------
 
     def stop_verdict(self, run: Run) -> tuple[str, str]:
         """("wait", "") let it stop and wait for messages; ("block", why) send it back;
@@ -866,8 +840,6 @@ class Orchestrator:
     def _said_why(self, lead: Run) -> bool:
         """The lead left a note (why it did the work itself, usually)."""
         return any(e["kind"] == "note" and e["author"] == "lead" for e in self.db.mission_log(lead.id))
-
-    # ---- builders ending ------------------------------------------------------------------
 
     async def run_finished(self, run: Run) -> None:
         """A builder ended: its task's state, a retry after a crash, and a message to the lead."""
@@ -948,10 +920,6 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 log.warning("couldn't stop builder %s", b.id, exc_info=True)
 
-
-# ---------------------------------------------------------------------------
-# Hooks
-# ---------------------------------------------------------------------------
 
 def _deny(reason: str) -> HookReply:
     return HookReply(stdout={"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

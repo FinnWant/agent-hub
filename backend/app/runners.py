@@ -33,7 +33,7 @@ MAX_TOOL_RESULT = 4_000   # characters of a tool result shown in the log
 MAX_MESSAGE = 4_000       # characters in one message sent to a running agent
 RUN_ROOT = "/tmp/kiln-runs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-AGENT_TOOLS = ("Agent", "Task")  # Claude Code's subagent tool (Task in older releases); see team.py
+AGENT_TOOLS = ("Agent", "Task")  # Claude Code's subagent tool (Task in older releases)
 RECONNECTS = 5            # follower restarts in a row without new output before giving up
 
 
@@ -56,10 +56,10 @@ class RunSpec:
     # Continuing a run: the agent's session to resume, and the prompt to use instead if it can't be
     resume_session: str | None = None
     fallback_prompt: str | None = None
-    account: str = "1"   # the Claude account (accounts.py) the agent's requests go to
-    team: bool = False   # a lead with helpers (team.py)
+    account: str = "1"   # the Claude account the agent's requests go to
+    team: bool = False
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
-    role: str = ""       # a mission's lead or builder (orchestrator.py); "" otherwise
+    role: str = ""       # a mission's lead or builder; "" otherwise
     workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
 
 
@@ -103,10 +103,6 @@ class AgentRunner(Protocol):
     #   `def status(spec) -> "DONE"|"ALIVE"|"GONE"|None`   is the agent still there (after a restart)
     #   `async def attach(spec, state) -> RunProcess`       follow an agent that is still running
 
-
-# ---------------------------------------------------------------------------
-# Runners that exec a command in the sandbox
-# ---------------------------------------------------------------------------
 
 def run_dir(run_id: str) -> str:
     return f"{RUN_ROOT}/{run_id}"
@@ -300,7 +296,7 @@ class DetachedProcess:
         """Interactive agents read until their input closes: close it once they are idle and
         every message sent to them has been seen."""
         if self.keep_open is not None and self.keep_open():
-            return  # a mission's lead waits for its builders (orchestrator.py)
+            return  # a mission's lead waits for its builders
         if self.runner.interactive and not self.outcome.extra.get("input_closed") \
                 and self.runner.should_close(self.outcome):
             self.outcome.extra["input_closed"] = True
@@ -324,7 +320,7 @@ class DetachedProcess:
             raise
 
     async def hook_payload(self, hook_id: str) -> dict[str, Any]:
-        """The JSON a hook received (see hooks.py); {} if it's gone or isn't JSON."""
+        """The JSON a hook received; {} if it's gone or isn't JSON."""
         from .hooks import HOOK_ID, MAX_PAYLOAD
 
         if not HOOK_ID.fullmatch(hook_id):
@@ -396,7 +392,7 @@ class ExecRunner:
             env["AH_CWD"] = spec.workdir
         if self.interactive:
             env["AH_MSG"] = self.first_message(spec)
-        # The in-sandbox backstop allows for time the run spends waiting on its owner (owner.py).
+        # The in-sandbox backstop allows for time the run spends waiting on its owner.
         argv = launch_argv(spec.run_id, spec.timeout + 4 * 3600, self.argv(spec), self.interactive)
         r = await asyncio.to_thread(self.backend.exec, spec.container_id, argv, 60, env)
         if r.exit_code != 0:
@@ -483,7 +479,7 @@ class ClaudeCodeRunner(ExecRunner):
     CLI reference and headless pages).
 
     The real token (from `claude setup-token`) never enters the sandbox: the agent gets a
-    per-run key and talks to the Claude gateway (gateway.py), which swaps in the token and only
+    per-run key and talks to the Claude gateway, which swaps in the token and only
     forwards to the Anthropic API. The key stops working when the run ends.
     CLAUDE_TOKEN_MODE=direct passes the real token instead (fallback, not recommended)."""
 
@@ -593,7 +589,7 @@ class ClaudeCodeRunner(ExecRunner):
                 "--permission-mode", "bypassPermissions"]
         from .team import BASE_PLUGIN, TEAM_PLUGIN, lead_prompt
 
-        # Kiln's skills (and, for a team, role cards), root-owned in the sandbox (team.py).
+        # Kiln's skills (and, for a team, role cards), root-owned in the sandbox.
         argv += ["--plugin-dir", BASE_PLUGIN]
         prompt = SYSTEM_PROMPT.format(branch=spec.branch, preview_port=spec.preview_port)
         s = config.settings
@@ -634,7 +630,6 @@ class ClaudeCodeRunner(ExecRunner):
 
     @staticmethod
     def kiln_env(spec: RunSpec) -> dict[str, str]:
-        """For kiln-ask (hooks.py)."""
         from .hooks import run_reply_dir
 
         return {"KILN_RUN_DIR": run_dir(spec.run_id), "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
@@ -649,7 +644,7 @@ class ClaudeCodeRunner(ExecRunner):
         except ValueError:
             return super().parse(stream_no, line, outcome)
         events = self._parse(msg, outcome)
-        if parent := msg.get("parent_tool_use_id"):  # a helper's message (team.py)
+        if parent := msg.get("parent_tool_use_id"):  # a helper's message
             for ev in events:
                 if ev.get("type") == "log":
                     ev["parent"] = str(parent)[:100]
@@ -659,7 +654,7 @@ class ClaudeCodeRunner(ExecRunner):
         kind = msg.get("type")
         events: list[dict[str, Any]] = []
         helpers: list[str] = outcome.extra.setdefault("helpers", [])  # running helpers' tool ids (JSON-safe)
-        if kind == "kiln_hook":  # written by kiln-hook (hooks.py); handled by RunManager, not stored
+        if kind == "kiln_hook":  # written by kiln-hook; handled by RunManager, not stored
             from .hooks import parse_marker
 
             if call := parse_marker(msg):
@@ -722,10 +717,6 @@ class ClaudeCodeRunner(ExecRunner):
         return events
 
 
-# ---------------------------------------------------------------------------
-# Demo runner (DEMO_MODE): a scripted agent, no Docker
-# ---------------------------------------------------------------------------
-
 DEMO_SCRIPT: list[tuple[float, dict[str, Any]]] = [
     (0.4, {"type": "log", "kind": "system", "text": "Claude Code (demo) · simulated model"}),
     (0.8, {"type": "log", "kind": "text", "text": "I'll start by looking at the project layout."}),
@@ -742,7 +733,7 @@ DEMO_SCRIPT: list[tuple[float, dict[str, Any]]] = [
 ]
 
 
-# With a team (team.py), the demo lead sends a scout first and has the reviewer look at the end.
+# With a team, the demo lead sends a scout first and has the reviewer look at the end.
 DEMO_TEAM_START: list[tuple[float, dict[str, Any]]] = [
     (0.6, {"type": "log", "kind": "agent", "id": "demo-scout-1", "role": "kiln-team:scout",
            "text": "Find where the project describes itself"}),

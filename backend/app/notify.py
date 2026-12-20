@@ -94,8 +94,6 @@ class Notifier:
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
-    # ---- event sources -------------------------------------------------------
-
     def run_finished(self, run: Run, sb_name: str) -> None:
         msg = run_message(run, sb_name)
         if msg:
@@ -106,8 +104,6 @@ class Notifier:
         self.publish({"kind": "sandbox.problem", "title": f"{sb.name}: {error.splitlines()[0][:80]}",
                       "body": "Open Kiln to start it again or look at what happened.",
                       "sandbox": sb.id, "url": f"/sandboxes/{sb.id}"})
-
-    # ---- fan-out ---------------------------------------------------------------
 
     def publish(self, event: dict[str, Any], push: bool = True) -> None:
         """Safe to call from any thread. `push=False` reaches open windows only."""
@@ -129,8 +125,6 @@ class Notifier:
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.discard(q)
-
-    # ---- Web Push --------------------------------------------------------------
 
     @property
     def vapid(self) -> VapidKey:

@@ -1,8 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { SandboxState } from "../lib/api";
 
-/* ---------------------------------------------------------------- Status */
-
 const STATE_LABEL: Record<SandboxState, string> = {
   creating: "Creating",
   running: "Running",
@@ -27,8 +25,6 @@ export function StatusBadge({ state }: { state: SandboxState }) {
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
-
-/* ---------------------------------------------------------------- Dialog */
 
 export function Dialog({
   title,
@@ -94,8 +90,6 @@ export function Dialog({
   );
 }
 
-/* ---------------------------------------------------------------- Toasts */
-
 interface Toast {
   id: number;
   kind: "error" | "success" | "info";
@@ -127,8 +121,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 export const useToast = () => useContext(ToastCtx);
-
-/* ---------------------------------------------------------------- Icons (inline, 16px, stroke) */
 
 const paths = {
   plus: "M8 3.5v9M3.5 8h9",

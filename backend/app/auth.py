@@ -77,11 +77,9 @@ def configured() -> bool:
     return bool(pw_hash and secret)
 
 
-# ---------------------------------------------------------------------------
 # Session tokens: "<expiry>.<nonce>.<hmac>", signed with SESSION_SECRET. The password hash is
 # part of the signed data, so setting a new password logs every session out; logging out
 # records the session's signature so that one token stops working.
-# ---------------------------------------------------------------------------
 
 def _sign(expiry: int, nonce: str) -> str:
     pw_hash, secret = _credentials()
@@ -118,10 +116,6 @@ def _revoked(conn: Request | WebSocket):
     svc = getattr(getattr(app, "state", None), "service", None)
     return svc.db.session_revoked if svc is not None else None
 
-
-# ---------------------------------------------------------------------------
-# Login rate limiting: 5 failures per 15 minutes per client IP (in memory).
-# ---------------------------------------------------------------------------
 
 class RateLimiter:
     def __init__(self, limit: int = 5, window: float = 900) -> None:
@@ -178,10 +172,6 @@ def allowed_origins(conn: Request | WebSocket) -> set[str]:
         out |= {f"http://{host}", f"https://{host}"}
     return out
 
-
-# ---------------------------------------------------------------------------
-# Dependencies
-# ---------------------------------------------------------------------------
 
 def on_preview_host(conn: Request | WebSocket) -> bool:
     """True when the request came in on the hostname reserved for previews. Kiln never

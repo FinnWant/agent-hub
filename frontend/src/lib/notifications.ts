@@ -78,7 +78,6 @@ export async function disablePush(): Promise<void> {
   await sub.unsubscribe();
 }
 
-// ---- Windows app (Tauri) ----------------------------------------------------
 
 export async function nativeNotify(title: string, body: string): Promise<void> {
   if (!isTauri) return;

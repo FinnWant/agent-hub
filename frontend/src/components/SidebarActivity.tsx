@@ -5,8 +5,6 @@ import { NEEDS_YOU_EVENT, usePendingRequests } from "./Requests";
 /** Fired when a run starts or ends in this window, so the Live list updates at once. */
 export const RUNS_CHANGED_EVENT = "kiln:runs-changed";
 
-/* ---------------------------------------------------------------- recent sandboxes (per browser) */
-
 const RECENT_KEY = "kiln.recentSandboxes";
 const RECENT_MAX = 5;
 const RECENT_EVENT = "kiln:recent-sandboxes";
@@ -31,8 +29,6 @@ export function noteSandboxOpened(id: string) {
   window.dispatchEvent(new Event(RECENT_EVENT));
 }
 
-/* ---------------------------------------------------------------- helpers */
-
 function elapsed(run: Run, now: number): string {
   if (!run.started_at) return "queued";
   const s = Math.max(0, Math.round(now - run.started_at - (run.paused_seconds ?? 0)));
@@ -53,8 +49,6 @@ function useVisibleInterval(fn: () => void, ms: number) {
     };
   }, [fn, ms]);
 }
-
-/* ---------------------------------------------------------------- the section */
 
 /**
  * The sidebar's Activity: agents running now (across sandboxes) and the sandboxes you opened last.

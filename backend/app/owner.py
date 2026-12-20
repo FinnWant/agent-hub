@@ -9,10 +9,10 @@ and under "Needs you", and pushed as a notification; the run's clock stops while
   budget    the run's estimated spend reached its budget: the gateway holds its API calls.
             Extend raises the budget and lets them through; Stop, or no answer within
             BUDGET_WAIT, stops the run.
-  plan      a mission's lead planned more than MISSION_PLAN_GATE tasks (orchestrator.py).
+  plan      a mission's lead planned more than MISSION_PLAN_GATE tasks.
             Approve lets it delegate them; Reject (with a reason, sent to the lead) drops them.
             It doesn't expire: the lead waits.
-  stuck     the loop breaker (loops.py) tripped a second time: the agent's calls are held.
+  stuck     the loop breaker tripped a second time: the agent's calls are held.
             Continue (advice, if given, is sent to the agent) or Stop; no answer stops it.
 
 Approval rules (one per line, # comments): `Bash: <text>` matches shell commands containing the
@@ -44,10 +44,6 @@ KINDS = ("approval", "question", "budget", "stuck", "plan")
 FILE_TOOLS = {"Edit": ("Edit", "MultiEdit", "NotebookEdit"), "Write": ("Write",)}
 MAX_RULES = 50
 
-
-# ---------------------------------------------------------------------------
-# Approval rules
-# ---------------------------------------------------------------------------
 
 def parse_rules(text: str | None) -> list[tuple[str, str]]:
     """[(tool, text)] with tool in Bash / Edit / Write."""
@@ -87,10 +83,6 @@ def match_rule(rules: list[tuple[str, str]], payload: dict[str, Any]) -> tuple[s
     return None
 
 
-# ---------------------------------------------------------------------------
-# The requests
-# ---------------------------------------------------------------------------
-
 def public(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     out.pop("hook_id", None)
@@ -109,8 +101,6 @@ class Owner:
         self._waiters: dict[str, asyncio.Future] = {}
         self._expiry: dict[str, asyncio.TimerHandle] = {}
         self.notify = None  # callable(event dict), e.g. Notifier.publish
-
-    # ---- creating and waiting ------------------------------------------------
 
     def create(self, run: Run, kind: str, title: str, body: str, options: list[str],
                wait: float | None, hook_id: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -156,8 +146,6 @@ class Owner:
     def _schedule(self, rid: str, delay: float) -> None:
         loop = asyncio.get_running_loop()
         self._expiry[rid] = loop.call_later(max(0.0, delay), lambda: asyncio.ensure_future(self.expire(rid)))
-
-    # ---- resolving ------------------------------------------------------------
 
     async def answer(self, rid: str, choice: str | None, text: str | None, amount: float | None,
                      ip: str) -> dict[str, Any]:
@@ -262,10 +250,6 @@ def approval_reply(ans: dict[str, Any] | None) -> HookReply:
         why += " Don't try to do the same thing another way."
     return HookReply(code=2, stderr=why)
 
-
-# ---------------------------------------------------------------------------
-# Hook handlers
-# ---------------------------------------------------------------------------
 
 async def approve_risky(manager: RunManager, run: Run, call: HookCall) -> HookReply | None:
     """PreToolUse: a tool call that matches the run's approval rules waits for the owner."""

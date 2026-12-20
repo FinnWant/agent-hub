@@ -14,7 +14,7 @@ The defences, in layers:
    return aside), and no invisible bidirectional controls, which can make text read
    differently from what it says.
 4. **Limits** on size, on files per run and on uploads waiting to be used. Uploads not used by
-   a run within UPLOAD_TTL are deleted (housekeeping.py).
+   a run within UPLOAD_TTL are deleted.
 5. **Stored inert.** Under data/uploads by a random id (the name given is only a label), mode
    0600, never executed. Served only to the logged-in owner, with its fixed type, `nosniff`, a
    CSP that runs nothing, and as a download unless it's an image.
@@ -275,8 +275,6 @@ class Uploads:
                     p.unlink(missing_ok=True)
                     gone += 1
         return gone
-
-    # ---- into the sandbox -----------------------------------------------------
 
     def sandbox_entries(self, run_id: str, rows: list[dict]) -> tuple[list[tuple[str, bytes | None, int]], list[str]]:
         """Root-owned, read-only files for put_tree, and the paths the agent sees."""

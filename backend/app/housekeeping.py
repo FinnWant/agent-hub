@@ -98,8 +98,6 @@ class Housekeeping:
         self.m = manager
         self.db = manager.db
 
-    # ---- titles, pins, archive ---------------------------------------------------
-
     def update_run(self, run_id: str, ip: str, *, title: str | None = None, pinned: bool | None = None,
                    archived: bool | None = None) -> Run:
         run = self.m.get(run_id)
@@ -120,8 +118,6 @@ class Housekeeping:
         run = self.db.update_run(run, **changes)
         self.db.audit(ip, "run.update", run.sandbox_id, detail={"run": run.id, **changes})
         return run
-
-    # ---- tidy up -------------------------------------------------------------------
 
     def _protected(self, sandbox_id: str, runs: list[Run]) -> set[str]:
         keep: set[str] = set()
@@ -240,8 +236,6 @@ class Housekeeping:
                 done["leftovers"] = len(leftovers) if "DONE" in r.output else 0
         self.db.audit(ip, "sandbox.tidy", sandbox_id, detail={"groups": groups, "done": done})
         return {"done": done, "plan": self.plan(sandbox_id)}
-
-    # ---- in the background -------------------------------------------------------------
 
     def quiet_pass(self) -> dict[str, int]:
         """What needs no decision: expired attachments, and worktrees and scratch directories of

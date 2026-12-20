@@ -7,7 +7,7 @@ git bundles:
     clone:  host `git clone --bare` (token) -> bundle -> copied in -> `git clone` from the bundle
     push:   `git bundle` of agent/<run-id> in the sandbox -> copied out -> fetched into a fresh
             host repo -> `git push` (token) of exactly that branch, never forced
-    review: the same export, and the diff is computed on the host from it (files.run_diff), so
+    review: the same export, and the diff is computed on the host from it so
             what you review is exactly what gets pushed, whatever the agent did to git in the sandbox
 
 So nothing the agent writes (hooks, `.git/config`, credential helpers, `insteadOf` rewrites)
@@ -192,7 +192,7 @@ git clean -q -fd
 echo OK
 """
 
-# Missions (orchestrator.py): a builder works in its own worktree under /workspace/.kiln/wt
+# Missions: a builder works in its own worktree under /workspace/.kiln/wt
 # (ignored by git), on its own branch, started from the lead's last commit.
 WORKTREE_SCRIPT = """set -e
 [ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
@@ -341,8 +341,6 @@ class GitWorkspace:
         """Host-side mirrors of each sandbox's remote base branch (only what came from the remote;
         nothing from a sandbox is ever written here)."""
         return self._cache_dir or Path(config.settings.db_path).parent / "upstream"
-
-    # ---- in the sandbox ------------------------------------------------------
 
     def _sh(self, sb: Sandbox, script: str, env: dict[str, str] | None = None, timeout: int = 300,
             cwd: str | None = None) -> str:
@@ -506,7 +504,6 @@ class GitWorkspace:
             return Path(out).read_bytes(), tip
 
     def forget(self, sb: Sandbox) -> None:
-        """The sandbox is gone: drop its host cache."""
         import shutil
 
         shutil.rmtree(self.cache_dir / f"{sb.id}.git", ignore_errors=True)
@@ -527,8 +524,6 @@ class GitWorkspace:
             return
         if self._sh(sb, RESTORE_SCRIPT, {"AH_PREV": prev}).splitlines()[-1] == "OK":
             log(f"/workspace is back on {prev}, as before the run")
-
-    # ---- missions (orchestrator.py) --------------------------------------------
 
     def prepare_worktree(self, sb: Sandbox, lead: Run, run: Run, log) -> str:
         """The builder `run`'s worktree (run.workdir) on its branch, from the lead's last commit.
@@ -631,8 +626,6 @@ class GitWorkspace:
                       url=sb.repo_url, access="write")
         log(f"Pushed {branch}")
         return True
-
-    # ---- on the host ----------------------------------------------------------
 
     def _git(self, args: list[str], home: str, cwd: str | None = None, url: str = "",
              access: github_auth.Access = "read") -> str:

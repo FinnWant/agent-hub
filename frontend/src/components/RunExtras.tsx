@@ -3,8 +3,6 @@ import { api, type Checkpoint, type Run, type RunEvent } from "../lib/api";
 import { Prose } from "./Prose";
 import { Dialog, Icon, useToast } from "./ui";
 
-/* ---------------------------------------------------------------- Timeline */
-
 type Phase = "explore" | "edit" | "run" | "other";
 
 const PHASE_OF: Record<string, Phase> = {
@@ -83,8 +81,6 @@ export function Timeline({ events, run }: { events: RunEvent[]; run: Run }) {
     </div>
   );
 }
-
-/* ---------------------------------------------------------------- Report */
 
 const ORDER = ["Done", "Not done", "Assumptions", "How to verify", "Risks"] as const;
 
@@ -171,8 +167,6 @@ export function ReportCard({ run, onChange, onContinue }: {
     </section>
   );
 }
-
-/* ---------------------------------------------------------------- Ledger */
 
 export function LedgerButton({ sandboxId, disabled }: { sandboxId: string; disabled: boolean }) {
   const [open, setOpen] = useState(false);
