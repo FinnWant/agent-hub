@@ -6,7 +6,7 @@ One run per sandbox at a time. Every event is redacted, stored (up to RUN_MAX_EV
 published to WebSocket subscribers. Whatever the outcome, the agent's work is committed to
 `agent/<run-id>` so it can be reviewed; only a successful run is pushed (if allowed).
 
-Agents run detached in their sandbox (see runners.py), so a run survives a Kiln restart: the
+Agents run detached in their sandbox, so a run survives a Kiln restart: the
 runner state stored with the events says where to pick the output up again, and the owner can
 send messages to a running agent.
 """
@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any
 
-from . import config
+from . import config, github_auth
 from .db import ACTIVE_RUN_STATES, Database, Run
 from .redact import Redactor
 from .team import ROLES_VERSION as TEAM_ROLES_VERSION
@@ -44,7 +44,7 @@ FINAL_STATES = ("succeeded", "failed", "cancelled", "timed_out")
 
 @dataclass
 class HookHandler:
-    """Reacts to a Claude Code hook (see hooks.py). `wait` > 0: the hook waits up to that many
+    """Reacts to a Claude Code hook. `wait` > 0: the hook waits up to that many
     seconds for the handlers' reply (a deny / exit 2 from any handler wins); 0: fire and forget.
     `fn(manager, run, call)` gets the hook's input in `call.payload`."""
 
@@ -182,8 +182,6 @@ class RunManager:
         self.lanes = Lanes(self)
         self.orchestrator = Orchestrator(self)
 
-    # ---- queries -------------------------------------------------------------
-
     def get(self, run_id: str) -> Run:
         run = self.db.get_run(run_id)
         if run is None:
@@ -193,8 +191,6 @@ class RunManager:
     def active_for(self, sandbox_id: str) -> Run | None:
         runs = self.db.list_runs(sandbox_id=sandbox_id, states=ACTIVE_RUN_STATES, limit=1)
         return runs[0] if runs else None
-
-    # ---- events --------------------------------------------------------------
 
     def emit(self, run: Run, event: dict[str, Any], runner_state: dict[str, Any] | None = None) -> None:
         """Store and publish an event; `runner_state` (if given) is stored with it atomically."""
@@ -237,8 +233,6 @@ class RunManager:
         self.db.update_run(run, state=state, **fields)
         self.emit(run, {"type": "status", "state": state})
 
-    # ---- commands ------------------------------------------------------------
-
     def latest_work(self, sandbox_id: str) -> Run | None:
         """The newest succeeded run of the sandbox that committed something: by default a new run
         builds on its work (unless that's in the base branch already, see workspace.prepare)."""
@@ -255,8 +249,8 @@ class RunManager:
         `continue_from`: a finished run of this sandbox whose branch (and agent session) the new
         run picks up. Otherwise the run starts from `build_on` (a run of this sandbox) or, unless
         `fresh`, from the latest run's work (latest_work); else from the base branch.
-        `mission`: the agent leads a mission (orchestrator.py): it may plan tasks for builders.
-        `attachments`: ids of checked uploads (uploads.py) sent with the prompt; `from_task`: the
+        `mission`: the agent leads a mission: it may plan tasks for builders.
+        `attachments`: ids of checked uploads sent with the prompt; `from_task`: the
         queued task this run comes from, whose attachments it takes over."""
         s = config.settings
         built_on = None
@@ -359,8 +353,9 @@ class RunManager:
             if not run.pushed:
                 if sb.state != "running" or not sb.container_id:
                     raise InvalidTransition("Start the sandbox first, so the branch can be pushed")
-                if not config.settings.github_token:
-                    raise GitHubError("No GitHub token is set on the server (python -m app.set_secret github)")
+                if not github_auth.configured():
+                    raise GitHubError("No GitHub access is set up on the server (a GitHub App: "
+                                      "python -m app.set_github_app, or a token: python -m app.set_secret github)")
                 if not self.workspace.push(sb, run, lambda t: self._sys(run, t), explicit=True):
                     raise GitHubError("The branch couldn't be pushed")
                 self.db.update_run(run, pushed=True)
@@ -378,7 +373,6 @@ class RunManager:
         return bool(proc is not None and getattr(proc, "can_send", False) and run_id not in self._cancel_reason)
 
     async def send(self, run_id: str, text: str, ip: str) -> None:
-        """Deliver a message from the owner to a running agent."""
         run = self.get(run_id)
         text = text.strip()
         if not text or len(text) > MAX_MESSAGE:
@@ -458,8 +452,6 @@ class RunManager:
         task.add_done_callback(lambda _: self._tasks.pop(run.id, None))
         return task
 
-    # ---- the run itself --------------------------------------------------------
-
     def _spec(self, run: Run, sb) -> RunSpec:
         hooks: dict[str, int] = {}
         matchers: dict[str, set[str | None]] = {}
@@ -476,7 +468,7 @@ class RunManager:
                        workdir=run.workdir or "")
 
     def _share_hooks(self, run: Run, spec: RunSpec) -> None:
-        """A sandbox has one hook settings file for all its agents (hooks.py), so a run that
+        """A sandbox has one hook settings file for all its agents, so a run that
         starts while others go installs the hooks they need too. Each agent's hooks reach only its
         own run, and Kiln answers at once any that no handler of that run wants."""
         others = [r for r in self.db.list_runs(sandbox_id=run.sandbox_id, states=("running",), limit=20,
@@ -497,7 +489,7 @@ class RunManager:
 
     async def _attach(self, run: Run, spec: RunSpec) -> None:
         """Copy the files sent with the prompt into the sandbox (root-owned, read-only) and tell the
-        agent where they are (uploads.py)."""
+        agent where they are."""
         rows = self.db.run_uploads(run.id)
         if not rows:
             return
@@ -517,8 +509,6 @@ class RunManager:
             from .ledger import refresh_quietly
 
             await refresh_quietly(self, self.sandboxes.get(sb.id), run)
-
-    # ---- checkpoints, loops, report --------------------------------------------
 
     def _background(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -554,7 +544,6 @@ class RunManager:
                         "text": f"Checkpoint {n}: {len(files)} file{'' if len(files) == 1 else 's'} changed"})
 
     async def rewind(self, run_id: str, n: int, ip: str) -> Run:
-        """Put a finished run's branch back to one of its checkpoints."""
         run = self.get(run_id)
         if run.active:
             raise InvalidTransition("Stop the run before rewinding it")
@@ -625,8 +614,6 @@ class RunManager:
                        self.db.list_requests(run_id=run.id, limit=200), self.db.run_events(run.id))
         self.db.update_run(run, report=json.dumps(report))
 
-    # ---- waiting on the owner -------------------------------------------------
-
     def pause_clock(self, run: Run, delta: int) -> None:
         """Owner requests open (+1) and close (-1). While any is open the run's time limit stops."""
         count, since = self._paused.get(run.id, (0, 0.0))
@@ -650,8 +637,6 @@ class RunManager:
         clock = self._timeouts.get(run_id)
         when = clock.when() if clock is not None else None
         return None if when is None else max(0.0, when - asyncio.get_running_loop().time())
-
-    # ---- usage and budget -----------------------------------------------------
 
     def _gateway_for(self, run: Run, proc: RunProcess | None):
         gw = getattr(self.runners.get(run.runner), "gateway", None)
@@ -723,8 +708,6 @@ class RunManager:
         self._sys(run, "Stopped at its budget" + ("" if ans else " (no answer in time)"))
         await self.cancel(run_id, "owner" if ans else "system", reason="cancelled")
 
-    # ---- continuing a run ------------------------------------------------------
-
     def _continue(self, spec: RunSpec, run: Run, parent: Run) -> None:
         """The new run's first message: how the previous run ended, then the new request. If the
         agent's session can't be resumed, also what the previous run was asked and said."""
@@ -742,8 +725,6 @@ class RunManager:
     def _last_result(self, run_id: str) -> str | None:
         texts = [e.get("text") for e in self.db.run_events(run_id) if e.get("kind") == "result"]
         return texts[-1] if texts else None
-
-    # ---- hooks ---------------------------------------------------------------
 
     def _on_hook(self, run: Run, proc: RunProcess, event: dict[str, Any]) -> None:
         call = HookCall(event=event["event"], id=event["id"])

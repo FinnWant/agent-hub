@@ -99,7 +99,7 @@ def test_open_pull_request_pushes_then_opens(admin, workspace, monkeypatch):
     monkeypatch.setattr(config, "settings", dataclasses.replace(config.settings, github_token="ghp_x"))
     calls = []
 
-    def fake(method, path, body=None):
+    def fake(method, path, body=None, token=None):
         calls.append((method, path, body))
         return {"html_url": "https://github.com/example/playground/pull/7"}
 
@@ -124,7 +124,7 @@ def test_open_pull_request_pushes_then_opens(admin, workspace, monkeypatch):
 def test_open_pull_request_finds_an_existing_one(monkeypatch):
     from app.db import Run
 
-    def fake(method, path, body=None):
+    def fake(method, path, body=None, token=None):
         if method == "POST":
             raise github.GitHubError("GitHub said 422: A pull request already exists for example:agent/x.")
         assert "head=example:agent%2F0123456789ab" in path

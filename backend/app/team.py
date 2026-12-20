@@ -1,11 +1,11 @@
-"""Teams: a lead agent with helpers, in one Claude Code process (Phase 2 of the multi-agent plan).
+"""Teams: a lead agent with helpers, in one Claude Code process.
 
-With a sandbox's team setting on, the run's agent is a lead (TEAM_LEAD_MODEL, Opus by default)
+With a sandbox's team setting on, the run's agent is a lead (TEAM_LEAD_MODEL)
 that can hand work to Claude Code subagents defined by Kiln's role cards:
 
-  scout     Haiku, read-only: one question about the code, tests or logs; answers with file:line
+  scout     read-only, a small model: one question about the code, tests or logs; answers with file:line
             evidence, so the reading happens in a cheap context and stays there.
-  reviewer  Sonnet, read-only: gate 2. Reviews the run's diff against the request and ends with a
+  reviewer  read-only: gate 2. Reviews the run's diff against the request and ends with a
             verdict line. Kiln reads the verdict, not the lead's account of it.
 
 The lead writes the code itself; helpers don't edit. Delegation goes one level deep (subagents
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from .db import Run
     from .runs import RunManager
 
-ROLES_VERSION = "2026-12-18.1"
+ROLES_VERSION = "2026-12-20.1"
 PLUGINS_DIR = "/usr/local/lib/kiln/plugins"
 BASE_PLUGIN = f"{PLUGINS_DIR}/kiln"
 TEAM_PLUGIN = f"{PLUGINS_DIR}/kiln-team"
@@ -58,10 +58,6 @@ def role_name(subagent_type: str) -> str:
     """kiln-team:scout -> scout; Claude Code's own types (Explore, general-purpose) as they are."""
     return (subagent_type or "helper").split(":")[-1][:40]
 
-
-# ---------------------------------------------------------------------------
-# Role cards and skills
-# ---------------------------------------------------------------------------
 
 def _card(name: str, description: str, model: str, effort: str, tools: str, max_turns: int, body: str) -> str:
     return (f"---\nname: {name}\ndescription: {description}\nmodel: {model}\neffort: {effort}\n"
@@ -102,9 +98,13 @@ a summary of it:
 5. Duplication: does a new function or module repeat something that already exists in the
    repository (search for it)?
 6. Scope: changes unrelated to the request, new dependencies nobody asked for.
+7. Comments in the diff: ask to remove ones that repeat what the code says, excuse a workaround
+   (the workaround is the defect: ask for the cause to be fixed), are commented-out code, or no
+   longer match the code next to them. A short comment on why something surprising must stay
+   is fine.
 
 Only ask for changes that matter: a real defect, a missing piece of the request, missing tests,
-duplicated code. Not style preferences.
+duplicated code, the comments in 7. Not style preferences.
 
 Your last line must be exactly one of:
 VERDICT: approve
@@ -229,10 +229,6 @@ def lead_prompt(start_sha: str | None, mission: bool = False) -> str:
     return text
 
 
-# ---------------------------------------------------------------------------
-# Gate 2: the reviewer's verdict on exactly the current work
-# ---------------------------------------------------------------------------
-
 def _texts(obj: Any) -> list[str]:
     if isinstance(obj, str):
         return [obj]
@@ -343,10 +339,6 @@ def team_hooks() -> list:
     return [HookHandler("PostToolUse", review_returned, wait=150, matcher="|".join(AGENT_TOOLS),
                         applies=lambda run: bool(run.team))]
 
-
-# ---------------------------------------------------------------------------
-# The helper tree, from the run's events
-# ---------------------------------------------------------------------------
 
 def helper_started(manager: RunManager, run: Run, event: dict[str, Any]) -> None:
     if not run.mission_id:

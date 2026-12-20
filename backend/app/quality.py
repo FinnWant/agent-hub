@@ -1,7 +1,6 @@
 """Quality gates beyond the checks command, and the findings they produce.
 
-Phase 1 of the multi-agent plan: make a single agent's work hard to get wrong before agents
-multiply. A sandbox's quality settings (all optional, stored as JSON, snapshotted onto each run):
+A sandbox's quality settings (all optional, stored as JSON, snapshotted onto each run):
 
   fast_cmd        run after every file edit (a PostToolUse hook), e.g. `ruff check {file}`;
                   `{file}` becomes the edited path. Failure goes straight back to the agent,
@@ -15,8 +14,7 @@ multiply. A sandbox's quality settings (all optional, stored as JSON, snapshotte
                   the lines this run added or changed, against coverage_floor (default 80%).
 
 The gate (verify.run_gate) runs: protected paths, then the checks command, then coverage. It
-sends the agent back from its Stop hook, and runs once more after the run, as the checks always
-have.
+sends the agent back from its Stop hook, and runs once more after the run.
 
 Findings: every problem a gate or hook catches is recorded with a kind and a key (a lint code, a
 failing test, a path), so defects can be counted by kind. A finding that comes up again in
@@ -70,10 +68,6 @@ KIND_TEXT = {
     "review_changes": "the reviewer asked for changes",
 }
 
-
-# ---------------------------------------------------------------------------
-# Settings
-# ---------------------------------------------------------------------------
 
 @dataclass
 class Quality:
@@ -147,7 +141,7 @@ def protected_match(patterns: list[str], path: str) -> str | None:
 
 
 def run_root(run: Run) -> str:
-    """Where the run works: /workspace, or a mission builder's worktree (orchestrator.py)."""
+    """Where the run works: /workspace, or a mission builder's worktree."""
     return getattr(run, "workdir", None) or WORKSPACE
 
 
@@ -166,10 +160,6 @@ def rel(path: str, root: str = WORKSPACE) -> str | None:
         return None
     return full[len(root) + 1:]
 
-
-# ---------------------------------------------------------------------------
-# Findings
-# ---------------------------------------------------------------------------
 
 _TSC = re.compile(r"error (TS\d{4})")
 _ESLINT = re.compile(r"^\s*\d+:\d+\s+(?:error|warning)\s+.*?\s{2,}(@?[a-z0-9-]+(?:/[a-z0-9-]+)?)\s*$", re.M)
@@ -230,10 +220,6 @@ def ledger_lines(manager: RunManager, sandbox_id: str) -> list[str]:
     return lines + [""]
 
 
-# ---------------------------------------------------------------------------
-# Hooks: protected paths (PreToolUse) and fast checks (PostToolUse)
-# ---------------------------------------------------------------------------
-
 def _edited_path(call: HookCall, root: str = WORKSPACE) -> str | None:
     if call.payload.get("tool_name") not in EDIT_TOOLS:
         return None
@@ -293,10 +279,6 @@ def quality_hooks() -> list:
                     applies=lambda run: bool(Quality.load(run.quality).fast_cmd)),
     ]
 
-
-# ---------------------------------------------------------------------------
-# Gate steps: protected paths unchanged, coverage of changed lines
-# ---------------------------------------------------------------------------
 
 def _git(manager: RunManager, run: Run, args: list[str], timeout: int = 60):
     sb = manager.sandboxes.get(run.sandbox_id)

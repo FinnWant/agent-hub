@@ -66,11 +66,9 @@ def container_spec(sb: Sandbox, template: Template) -> dict[str, Any]:
         "user": SANDBOX_USER,
         "working_dir": WORKDIR,
         "labels": {MANAGED_LABEL: "true", SANDBOX_LABEL: sb.id},
-        # Privileges
         "privileged": False,
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges:true"],
-        # Resources
         "mem_limit": sb.memory,
         "memswap_limit": sb.memory,  # equal to mem_limit: no swap
         "nano_cpus": int(sb.cpus * 1e9),
@@ -335,8 +333,6 @@ class DockerBackend:
             return untar_stream_to(bits, dest, max_size)
         except ValueError as e:
             raise BackendError(str(e)) from e
-
-    # ---- the Claude gateway (see gateway.py) ---------------------------------------
 
     def _gateway(self):
         try:

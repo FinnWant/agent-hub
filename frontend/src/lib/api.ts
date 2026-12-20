@@ -24,16 +24,16 @@ export interface Sandbox {
   verify_cmd: string | null;
   /** Per run, estimated at API list prices; the agent is held when it's reached. */
   budget_usd: number | null;
-  /** Tool calls that need the owner's OK, one rule per line (see owner.py). */
+  /** Tool calls that need the owner's OK, one rule per line. */
   approval_rules: string | null;
   /** Queued tasks wait while this is on; the queue turns it on itself when a run goes wrong. */
   queue_paused: boolean;
   queue_note: string | null;
   /** The Claude account ("1" or "2") its runs use; null means account 1. */
   account: string | null;
-  /** Quality gates beyond the checks (quality.py). */
+  /** Quality gates beyond the checks. */
   quality: Quality;
-  /** Runs are a lead with helpers: scouts and a reviewer (team.py). */
+  /** Runs are a lead with helpers: scouts and a reviewer. */
   team: boolean;
   memory_usage: number | null;
   last_run?: { id: string; state: RunState; created_at: number; finished_at: number | null } | null;
@@ -80,7 +80,7 @@ export interface Findings {
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
 
-/** A checked file sent with a prompt (images are rebuilt on the server; see uploads.py). */
+/** A checked file sent with a prompt (images are rebuilt on the server). */
 export interface Attachment {
   id: string;
   name: string;
@@ -115,7 +115,6 @@ export const attachmentUrl = (id: string) => `/api/uploads/${encodeURIComponent(
 
 export interface Run {
   id: string;
-  /** Files the owner attached to the prompt. */
   attachments?: Attachment[];
   /** Housekeeping: the owner's name for it (null: the prompt's first line), pinned, archived, and
    *  when Tidy up removed its branch. */
@@ -172,7 +171,6 @@ export interface Run {
   rewound_to: number | null;
   /** The agent is running and reads messages (see `api.sendRunMessage`). */
   can_message: boolean;
-  /** The pull request opened for the run's branch. */
   pr_url: string | null;
   /** The earlier run whose work this run's branch started from. */
   built_on: string | null;
@@ -248,7 +246,7 @@ export interface MissionLogEntry {
   created_at: number;
 }
 
-/** A mission lead's tasks, builders and log (orchestrator.py). */
+/** A mission lead's tasks, builders and log. */
 export interface Mission {
   lead: string;
   tasks: MissionTask[];
@@ -420,7 +418,10 @@ export interface SystemInfo {
     /** Team runs: the models of the lead and its helpers. */
     team: { lead: string | null; scout: string; reviewer: string; roles_version: string; builder: string;
       max_builders: number };
+    /** Whether any GitHub access (an app or a token) is set up. */
     github_token: boolean;
+    /** How Kiln reaches GitHub: an app (a token per repository and step) or one fine-grained token. */
+    github?: { mode: "app" | "token" | null; app_id: string | null };
     model: string | null;
     run_timeout_default: number;
     mission_timeout_default?: number;

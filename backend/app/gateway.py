@@ -1,12 +1,12 @@
 """Keeps the real Claude token out of sandboxes.
 
-A small `kiln-gateway` container (see gateway_proxy.py) holds the token. Each sandbox has its
+A small `kiln-gateway` container holds the token. Each sandbox has its
 own Docker network, and the gateway is attached to the network of a sandbox while it has a run,
 reachable there as http://kiln-gateway:8080. Each run gets a random key that Kiln registers
 with the gateway when the run starts and removes when it ends, so a key copied out of a
 sandbox (or a process left running after its run) stops working at the end of the run.
 
-Each key belongs to one Claude account (accounts.py); the gateway holds every configured
+Each key belongs to one Claude account; the gateway holds every configured
 account's token and sends a key's requests with its account's token only.
 """
 
@@ -150,7 +150,7 @@ class Gateway:
         return records, offset + end
 
     def hold(self, digest: str, on: bool, reason: str = "owner") -> None:
-        """While held, the key's new requests wait in the gateway (see gateway_proxy.py). Holds
+        """While held, the key's new requests wait in the gateway. Holds
         are kept per reason ("owner": budget, stuck; "lane": the account's usage limit), so
         lifting one never lifts the other."""
         if not _is_digest(digest):

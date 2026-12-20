@@ -2,13 +2,13 @@
 agent's work is done. "The agent says it's done" is the weakest signal there is, so Kiln runs
 the checks itself:
 
-  * when the agent tries to stop (a Stop hook, see hooks.py): failing checks block the stop,
+  * when the agent tries to stop (a Stop hook): failing checks block the stop,
     and the agent gets the output and keeps working, up to VERIFY_MAX_REPAIRS times;
   * once more after the agent has finished, before the work is committed and pushed. The run
     records `verify` = passed | failed; a branch whose checks fail is never pushed.
 
 The checks are one step of a gate (run_gate) that also covers protected files and coverage of
-changed lines when the sandbox sets them (quality.py).
+changed lines when the sandbox sets them.
 
 Checks run in /workspace as the sandbox user, with the sandbox's limits, like anything the agent
 runs. They prove what the project's own tests prove, no more: the agent can edit the tests too,
@@ -98,7 +98,7 @@ def gate_applies(run: Run) -> bool:
 
 async def run_gate(manager: RunManager, run: Run, phase: str, attempt: int | None = None) -> Gate:
     """The quality gate, in order: protected files unchanged, the checks pass, changed lines covered,
-    and for a team, the reviewer approved the current work (gate 2, team.py).
+    and for a team, the reviewer approved the current work (gate 2).
     Stops at the first failure. Each step logs a "check" event and records a finding if it fails."""
     from . import quality
 
@@ -181,7 +181,7 @@ async def run_gate(manager: RunManager, run: Run, phase: str, attempt: int | Non
 
 async def check_before_stop(manager: RunManager, run: Run, call: HookCall) -> HookReply | None:
     """Stop hook: the agent wants to finish. A failing gate sends it back, a few times at most."""
-    if run.role:  # a mission's lead or builder (orchestrator.py)
+    if run.role:
         verdict, why = manager.orchestrator.stop_verdict(run)
         if verdict == "wait":
             return None

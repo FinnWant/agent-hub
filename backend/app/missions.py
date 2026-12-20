@@ -3,14 +3,14 @@
     mission ─┬─ agent (role, parent agent, run) ── its run: process, branch, log, gateway key
              └─ task  (brief, owner agent, dependencies, report)
 
-Phase 0 of the multi-agent plan: the data model and the event stream exist, and every run is a
-one-agent mission (mode "single", one "solo" agent with no parent, one task), so runs work
-exactly as before. A run that continues another joins that run's mission as a new agent.
+A run is a mission of its own: mode "single" (one "solo" agent, one task), "team" (a lead with
+helpers in one process) or "mission" (a lead whose builders each get a task). A run that continues another
+joins that run's mission as a new agent.
 
 The mission's event stream merges its agents' run logs in time order. Each event carries the
 agent that produced it and that agent's parent, so a tree of agents can be followed live. The
 fields line up with OpenTelemetry's GenAI conventions (an agent is an `invoke_agent` span whose
-parent span is its parent agent's), should Kiln export traces later.
+parent span is its parent agent's).
 """
 
 from __future__ import annotations
@@ -83,8 +83,6 @@ class Missions:
         if not any(a["state"] in ACTIVE_RUN_STATES for a in self.db.rows("agents", mission_id=run.mission_id)):
             self.db.update_row("missions", run.mission_id, state=run.state, finished_at=now)
 
-    # ---- helpers (team.py): subagents inside the run's process ----------------
-
     @staticmethod
     def helper_id(run_id: str, tool_id: str) -> str:
         return "h" + hashlib.sha256(f"{run_id}/{tool_id}".encode()).hexdigest()[:11]
@@ -121,8 +119,6 @@ class Missions:
         for a in self.db.rows("agents", mission_id=run.mission_id, parent_id=run.agent_id):
             if a["state"] == "running" and a["run_id"] is None:
                 self.db.update_row("agents", a["id"], state="cancelled", finished_at=time.time())
-
-    # ---- reading -------------------------------------------------------------
 
     def list(self, sandbox_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         where = {"sandbox_id": sandbox_id} if sandbox_id else {}

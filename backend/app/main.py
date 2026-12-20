@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, W
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import __version__, auth, config
+from . import __version__, auth, config, github_auth
 from .capacity import disk_usage, mem_available, mem_total
 from .config import format_size, parse_size
 from .db import ACTIVE_RUN_STATES, Database, Sandbox
@@ -186,10 +186,6 @@ async def backend_error(_: Request, exc: BackendError) -> JSONResponse:
     return JSONResponse({"detail": f"Docker error: {exc}"}, status_code=502)
 
 
-# ---------------------------------------------------------------------------
-# Health and auth
-# ---------------------------------------------------------------------------
-
 @app.get("/api/health")
 def health(svc: Svc) -> dict:
     return {"status": "ok", "version": __version__, "docker": svc.backend.ping(),
@@ -235,10 +231,6 @@ def me(_: Admin) -> dict:
     return {"authenticated": True}
 
 
-# ---------------------------------------------------------------------------
-# System and templates
-# ---------------------------------------------------------------------------
-
 @app.get("/api/system")
 def system(_: Admin, svc: Svc) -> dict:
     s = config.settings
@@ -267,7 +259,8 @@ def system(_: Admin, svc: Svc) -> dict:
         # Only whether credentials exist, never their values.
         "agent": {"claude_token": bool(s.claude_tokens) or s.demo_mode,
                   "claude_accounts": sorted(s.claude_tokens) or (["1"] if s.demo_mode else []),
-                  "github_token": bool(s.github_token) or s.demo_mode,
+                  "github_token": github_auth.configured() or s.demo_mode,
+                  "github": github_auth.status() if not s.demo_mode else {"mode": "token", "app_id": None},
                   "model": s.agent_model or None,
                   "team": {"lead": s.team_lead_model or None, "scout": s.team_scout_model,
                            "reviewer": s.team_reviewer_model, "roles_version": TEAM_ROLES_VERSION,
@@ -288,10 +281,6 @@ def templates(_: Admin, svc: Svc) -> list[dict]:
              "check_hint": t.check_hint, "quality_hints": t.quality_hints}
             for t in TEMPLATES.values()]
 
-
-# ---------------------------------------------------------------------------
-# Sandboxes
-# ---------------------------------------------------------------------------
 
 def sandbox_out(sb: Sandbox, runs: RunManager | None = None, monitor: Monitor | None = None) -> dict:
     d = sb.to_dict()
@@ -372,8 +361,8 @@ class SandboxSettings(BaseModel):
     # "" goes back to the repository's default branch; applies from the next run.
     base_branch: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
     account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
-    quality: QualitySettings | None = None    # quality gates (quality.py), from the next run
-    team: bool | None = None                  # runs are a lead with helpers (team.py), from the next run
+    quality: QualitySettings | None = None    # quality gates, from the next run
+    team: bool | None = None                  # runs are a lead with helpers, from the next run
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
@@ -479,10 +468,6 @@ def exec_in_sandbox(sandbox_id: str, body: ExecBody, _: Admin, request: Request,
     return {"exit_code": r.exit_code, "output": r.output, "truncated": r.truncated, "timed_out": r.timed_out}
 
 
-# ---------------------------------------------------------------------------
-# Files, diff, preview, workspace size, cleanup
-# ---------------------------------------------------------------------------
-
 def _running_sandbox(svc: SandboxService, sandbox_id: str) -> Sandbox:
     sb = svc.get(sandbox_id)
     if sb.state != "running" or not sb.container_id:
@@ -580,10 +565,6 @@ def prune(_: Admin, request: Request, svc: Svc) -> dict:
     return result
 
 
-# ---------------------------------------------------------------------------
-# Notifications: live event stream and Web Push
-# ---------------------------------------------------------------------------
-
 def notifier_of(request: Request) -> Notifier:
     return request.app.state.notifier
 
@@ -666,10 +647,6 @@ async def push_test(_: Admin, notifier: Notif) -> dict:
     return await asyncio.to_thread(notifier.push_all, ev)
 
 
-# ---------------------------------------------------------------------------
-# Agent runs
-# ---------------------------------------------------------------------------
-
 def run_out(run: Run) -> dict:
     from .usage import RunUsage
 
@@ -727,7 +704,7 @@ class RunUpdate(BaseModel):
 
 @app.patch("/api/runs/{run_id}")
 def update_run(run_id: str, body: RunUpdate, _: Admin, request: Request, runs: Runs) -> dict:
-    """Rename, pin or archive a run (housekeeping.py). An empty title goes back to the prompt's."""
+    """Rename, pin or archive a run. An empty title goes back to the prompt's."""
     return run_out(runs.housekeeping.update_run(run_id, auth.client_ip(request), title=body.title,
                                                 pinned=body.pinned, archived=body.archived))
 
@@ -775,10 +752,6 @@ class QueueState(BaseModel):
 class QueueMove(BaseModel):
     offset: int = Field(ge=-100, le=100)
 
-
-# ---------------------------------------------------------------------------
-# Attachments (uploads.py): checked, and images rebuilt, before they're stored
-# ---------------------------------------------------------------------------
 
 UPLOAD_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
 
@@ -896,10 +869,6 @@ def live_runs(_: Admin, svc: Svc, runs: Runs) -> list[dict]:
             for r in runs.db.list_runs(states=ACTIVE_RUN_STATES, limit=50)]
 
 
-# ---------------------------------------------------------------------------
-# Claude accounts (accounts.py) and missions (missions.py)
-# ---------------------------------------------------------------------------
-
 @app.get("/api/accounts")
 def accounts(_: Admin, runs: Runs) -> list[dict]:
     """Each Claude account: configured or not, at its limit until when, usage over 5 h and 7 days."""
@@ -937,7 +906,7 @@ def get_run(run_id: str, _: Admin, runs: Runs) -> dict:
 
 @app.get("/api/runs/{run_id}/mission")
 def run_mission(run_id: str, _: Admin, runs: Runs) -> dict:
-    """A mission lead's tasks, builders and log (orchestrator.py); a builder's: its lead's."""
+    """A mission lead's tasks, builders and log; a builder's: its lead's."""
     run = runs.get(run_id)
     lead = runs.get(run.lead_run_id) if run.lead_run_id else run
     if lead.role != "lead":
@@ -950,10 +919,6 @@ def run_log(run_id: str, _: Admin, runs: Runs, after: int = Query(-1, ge=-1)) ->
     runs.get(run_id)
     return runs.db.run_events(run_id, after_seq=after, limit=5000)
 
-
-# ---------------------------------------------------------------------------
-# Owner requests (owner.py): approvals, questions, budgets
-# ---------------------------------------------------------------------------
 
 def request_out(row: dict, svc: SandboxService) -> dict:
     from .owner import public
@@ -987,10 +952,6 @@ async def answer_request(req_id: str, body: Answer, _: Admin, request: Request, 
         raise HTTPException(409, str(e)) from e
     return request_out(row, svc)
 
-
-# ---------------------------------------------------------------------------
-# Ledger, checkpoints, full log
-# ---------------------------------------------------------------------------
 
 class LedgerText(BaseModel):
     text: str = Field(max_length=60_000)
@@ -1116,13 +1077,11 @@ async def run_events(ws: WebSocket, run_id: str) -> None:
         runs.unsubscribe(run_id, queue)
 
 
-# ---------------------------------------------------------------------------
 # Terminal (WebSocket)
 #   client -> server: binary frames = keystrokes; text frames = {"type": "resize", "cols", "rows"}
 #   server -> client: binary frames = terminal output
 #   close codes: 4401 not logged in, 4404 no such sandbox, 4409 not running / too many terminals,
 #                4408 idle timeout, 4502 Docker error, 1000 shell exited
-# ---------------------------------------------------------------------------
 
 MAX_INPUT_FRAME = 64 * 1024
 
@@ -1217,19 +1176,11 @@ async def terminal(ws: WebSocket, sandbox_id: str) -> None:
         svc.release_terminal()
 
 
-# ---------------------------------------------------------------------------
-# Audit
-# ---------------------------------------------------------------------------
-
 @app.get("/api/audit")
 def audit(_: Admin, svc: Svc, limit: int = Query(100, ge=1, le=500),
           before_id: int | None = Query(None, ge=1)) -> list[dict]:
     return svc.db.list_audit(limit=limit, before_id=before_id)
 
-
-# ---------------------------------------------------------------------------
-# Web UI (frontend/dist). Registered last so it never shadows an API route.
-# ---------------------------------------------------------------------------
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
 def web_ui(path: str) -> Response:

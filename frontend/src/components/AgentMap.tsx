@@ -26,8 +26,6 @@ type Helper = {
 const LINGER_MS = 3500; // a finished scout stays this long, fading, before it leaves the tree
 const QUIET_S = 25;     // no step for this long: shown as waiting, not working
 
-/* ---------------------------------------------------------------- Reading the event stream */
-
 function roleOf(role: string): string {
   return (role.split(":").pop() ?? role).toLowerCase();
 }
@@ -137,8 +135,6 @@ function modelName(m: string | null | undefined): string | null {
   if (!m) return null;
   return m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
 }
-
-/* ---------------------------------------------------------------- The map */
 
 export function AgentMap({ run, events, active, system, onOpen }: {
   run: Run;

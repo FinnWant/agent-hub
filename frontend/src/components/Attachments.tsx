@@ -87,7 +87,6 @@ export function useAttachments(system: SystemInfo | null) {
   };
 }
 
-/** The paperclip: opens the file picker. */
 export function AttachButton({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (

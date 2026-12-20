@@ -132,7 +132,7 @@ def test_push_rules(env, origin, monkeypatch):
     with pytest.raises(WorkspaceError, match="Refusing"):
         w.push(sb, bad, logs.append)
     monkeypatch.setattr(config, "settings", dataclasses.replace(config.settings, github_token=""))
-    assert w.push(sb, r, logs.append) is False and "no GitHub token" in logs[-1]
+    assert w.push(sb, r, logs.append) is False and "no GitHub access" in logs[-1]
 
 
 def test_no_repo_initialises_one(env):

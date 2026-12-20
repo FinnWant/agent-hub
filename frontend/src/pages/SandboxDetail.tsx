@@ -163,6 +163,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   const hasToken = system?.agent.github_token ?? false;
+  const viaApp = system?.agent.github?.mode === "app";
   const canPush = !!sb.repo_url && hasToken;
   const togglePush = async () => {
     setSaving(true);
@@ -182,9 +183,10 @@ function Settings({ sb, system, onChanged, onDestroy }: {
           <strong id="push-label">Push agent branches to GitHub</strong>
           <p>
             After a successful run, push its <span className="mono">agent/&lt;run-id&gt;</span> branch to the
-            repository. Never <span className="mono">main</span>, never forced; the GitHub token stays on the server.
+            repository. Never <span className="mono">main</span>, never forced; GitHub credentials stay on the server.
+            {viaApp && " Through the Kiln GitHub App: each push gets a token for this repository only, valid for an hour."}
             {!sb.repo_url && " This sandbox has no repository."}
-            {sb.repo_url && !hasToken && " No GitHub token is set (python -m app.set_secret github)."}
+            {sb.repo_url && !hasToken && " No GitHub access is set up (python -m app.set_github_app, or a token with python -m app.set_secret github)."}
           </p>
         </div>
         <button className="toggle" role="switch" aria-checked={sb.allow_push} aria-labelledby="push-label"

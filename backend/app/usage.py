@@ -1,4 +1,4 @@
-"""What a run's agent spends, measured at the Claude gateway (gateway_proxy.py), which sees every
+"""What a run's agent spends, measured at the Claude gateway, which sees every
 Messages API call made with the run's key, including calls the agent makes by other means than
 Claude Code. A model's output can't fake these numbers, unlike Claude Code's own report.
 

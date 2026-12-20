@@ -119,13 +119,13 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
 );
 CREATE INDEX IF NOT EXISTS queued_tasks_sandbox ON queued_tasks(sandbox_id, position);
 
--- A mission is one goal from the owner, worked on by one or more agents (missions.py). Today
--- every run is a one-agent mission; an agent's work and log are its run's.
+-- A mission is one goal from the owner, worked on by one or more agents; an agent's work and
+-- log are its run's.
 CREATE TABLE IF NOT EXISTS missions (
     id           TEXT PRIMARY KEY,
     sandbox_id   TEXT NOT NULL,
     goal         TEXT NOT NULL,
-    mode         TEXT NOT NULL,          -- single (one agent) | mission (a lead with builders)
+    mode         TEXT NOT NULL,          -- single | team (a lead with helpers) | mission (a lead with builders)
     state        TEXT NOT NULL,          -- running | succeeded | failed | cancelled | timed_out
     account      TEXT NOT NULL,          -- the Claude account (lane) all its agents use
     created_at   REAL NOT NULL,
@@ -226,44 +226,44 @@ MIGRATIONS = [
     ("runs", "session_id", "TEXT"),
     ("runs", "runner_state", "TEXT"),   # JSON: where to re-attach after a Kiln restart
     ("sandboxes", "verify_cmd", "TEXT"),
-    ("runs", "verify_cmd", "TEXT"),     # the sandbox's checks when the run started
+    ("runs", "verify_cmd", "TEXT"),
     ("runs", "verify", "TEXT"),         # passed | failed | None (no checks, or not run)
-    ("runs", "verify_attempts", "INTEGER NOT NULL DEFAULT 0"),  # times the agent was sent back
-    ("runs", "parent_run_id", "TEXT"),  # the run this one continues (its branch and session)
-    ("sandboxes", "budget_usd", "REAL"),        # per run, estimated (usage.py)
-    ("sandboxes", "approval_rules", "TEXT"),    # see owner.py
+    ("runs", "verify_attempts", "INTEGER NOT NULL DEFAULT 0"),  # times sent back to fix checks
+    ("runs", "parent_run_id", "TEXT"),
+    ("sandboxes", "budget_usd", "REAL"),        # per run, estimated at API prices
+    ("sandboxes", "approval_rules", "TEXT"),
     ("runs", "budget_usd", "REAL"),
     ("runs", "approval_rules", "TEXT"),
-    ("runs", "usage", "TEXT"),                  # JSON, usage.RunUsage
+    ("runs", "usage", "TEXT"),
     ("runs", "cost_est", "REAL"),
     ("runs", "paused_seconds", "REAL NOT NULL DEFAULT 0"),  # waiting on the owner; not counted
-    ("runs", "report", "TEXT"),                 # JSON: the handoff report (report.py)
-    ("runs", "rewound_to", "INTEGER"),          # checkpoint the branch was put back to
-    ("runs", "pr_url", "TEXT"),                 # the pull request opened for the run's branch
-    ("sandboxes", "queue_paused", "INTEGER NOT NULL DEFAULT 0"),  # don't start queued tasks
-    ("sandboxes", "queue_note", "TEXT"),        # why the queue paused itself
-    ("runs", "built_on", "TEXT"),               # the earlier run whose work this one started from
-    ("runs", "start_mode", "TEXT"),             # base | continue | on | merged | gone (workspace.prepare)
-    ("runs", "start_sha", "TEXT"),              # where the run's branch started
-    ("runs", "prev_head", "TEXT"),              # what /workspace had checked out before the run
-    ("sandboxes", "account", "TEXT"),           # the Claude account its runs use (accounts.py); NULL: "1"
+    ("runs", "report", "TEXT"),
+    ("runs", "rewound_to", "INTEGER"),
+    ("runs", "pr_url", "TEXT"),
+    ("sandboxes", "queue_paused", "INTEGER NOT NULL DEFAULT 0"),
+    ("sandboxes", "queue_note", "TEXT"),
+    ("runs", "built_on", "TEXT"),
+    ("runs", "start_mode", "TEXT"),             # base | continue | on | merged | gone
+    ("runs", "start_sha", "TEXT"),
+    ("runs", "prev_head", "TEXT"),
+    ("sandboxes", "account", "TEXT"),           # NULL: account "1"
     ("runs", "account", "TEXT"),
     ("runs", "mission_id", "TEXT"),
     ("runs", "agent_id", "TEXT"),
-    ("sandboxes", "quality", "TEXT"),           # JSON, quality.Quality: fast checks, protected paths, coverage
+    ("sandboxes", "quality", "TEXT"),
     ("runs", "quality", "TEXT"),
-    ("sandboxes", "team", "INTEGER NOT NULL DEFAULT 0"),  # runs are a lead with helpers (team.py)
+    ("sandboxes", "team", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "team", "INTEGER NOT NULL DEFAULT 0"),
-    ("runs", "roles_version", "TEXT"),           # team.ROLES_VERSION of the cards and skills it had
-    ("runs", "role", "TEXT"),                    # lead | builder (a mission, orchestrator.py); NULL: a single agent
-    ("runs", "lead_run_id", "TEXT"),             # a builder's lead run
-    ("runs", "task_id", "TEXT"),                 # a builder's task
-    ("runs", "workdir", "TEXT"),                 # where it works if not /workspace (a builder's worktree)
-    ("runs", "owns", "TEXT"),                    # JSON path patterns a builder may edit
-    ("runs", "title", "TEXT"),                   # the owner's name for it (None: from the prompt)
+    ("runs", "roles_version", "TEXT"),
+    ("runs", "role", "TEXT"),                    # lead | builder; NULL: a single agent
+    ("runs", "lead_run_id", "TEXT"),
+    ("runs", "task_id", "TEXT"),
+    ("runs", "workdir", "TEXT"),                 # NULL: /workspace
+    ("runs", "owns", "TEXT"),                    # JSON list of path patterns
+    ("runs", "title", "TEXT"),                   # NULL: from the prompt
     ("runs", "pinned", "INTEGER NOT NULL DEFAULT 0"),
-    ("runs", "archived", "INTEGER NOT NULL DEFAULT 0"),  # hidden from the list (housekeeping.py)
-    ("runs", "tidied_at", "REAL"),               # its branch was removed by Tidy up
+    ("runs", "archived", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "tidied_at", "REAL"),
     ("uploads", "position", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
@@ -287,16 +287,16 @@ class Sandbox:
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     allow_push: bool = False
-    preview_port: int | None = None      # host port (Tailscale IP) published for previews
-    workspace_bytes: int | None = None   # last measured size of /workspace
-    verify_cmd: str | None = None        # the project's checks, e.g. "npm test" (see verify.py)
-    budget_usd: float | None = None      # per run, estimated at API prices (usage.py)
-    approval_rules: str | None = None    # actions that need the owner's OK (owner.py)
-    queue_paused: bool = False           # queued tasks wait (taskqueue.py)
+    preview_port: int | None = None      # host port on the Tailscale IP
+    workspace_bytes: int | None = None
+    verify_cmd: str | None = None
+    budget_usd: float | None = None      # per run, estimated at API prices
+    approval_rules: str | None = None
+    queue_paused: bool = False
     queue_note: str | None = None
-    account: str | None = None           # Claude account for its runs (accounts.py); None: "1"
-    quality: str | None = None           # JSON quality gates (quality.py)
-    team: bool = False                   # a lead with helpers (team.py)
+    account: str | None = None           # None: account "1"
+    quality: str | None = None
+    team: bool = False
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
@@ -327,7 +327,7 @@ class Run:
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
     finished_at: float | None = None
-    session_id: str | None = None        # the agent's own session (Claude Code), when it reports one
+    session_id: str | None = None
     runner_state: str | None = None      # internal; never sent to the browser
     verify_cmd: str | None = None
     verify: str | None = None
@@ -390,8 +390,6 @@ class Database:
                 if column not in cols:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
-    # ---- sandboxes ---------------------------------------------------------
-
     def insert_sandbox(self, sb: Sandbox) -> None:
         d = sb.to_dict()
         cols = ", ".join(d)
@@ -421,8 +419,6 @@ class Database:
             rows = self._conn.execute(q + " ORDER BY created_at DESC").fetchall()
         return [Sandbox(**dict(r)) for r in rows]
 
-    # ---- runs --------------------------------------------------------------
-
     def insert_run(self, run: Run) -> None:
         d = run.to_dict()
         with self._lock:
@@ -444,7 +440,7 @@ class Database:
 
     def list_runs(self, sandbox_id: str | None = None, states: tuple[str, ...] | None = None,
                   limit: int = 50, builders: bool = False, archived: bool | None = None) -> list[Run]:
-        """Runs, newest first. A mission's builders (orchestrator.py) only with `builders`: they
+        """Runs, newest first. A mission's builders only with `builders`: they
         belong to their lead's run, and "the sandbox's run" is never one of them."""
         q, args = "SELECT * FROM runs WHERE 1=1", []
         if not builders:
@@ -493,8 +489,6 @@ class Database:
             rows = self._conn.execute("SELECT * FROM runs WHERE started_at >= ? ORDER BY started_at",
                                       (ts,)).fetchall()
         return [Run(**dict(r)) for r in rows]
-
-    # ---- missions, agents, tasks ---------------------------------------------------
 
     def insert_row(self, table: str, row: dict[str, Any]) -> None:
         assert table in ("missions", "agents", "tasks", "uploads")
@@ -553,8 +547,6 @@ class Database:
             rows = self._conn.execute(f"{q} ORDER BY id LIMIT ?", (*args, limit)).fetchall()
         return [dict(r) for r in rows]
 
-    # ---- owner requests ------------------------------------------------------
-
     def insert_request(self, row: dict[str, Any]) -> None:
         with self._lock:
             self._conn.execute(f"INSERT INTO requests ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
@@ -590,7 +582,7 @@ class Database:
                                (run_id, n, sha, time.time(), seq, json.dumps(files)))
 
     def query(self, sql: str, args: list[Any]) -> list[sqlite3.Row]:
-        """A read-only SELECT (search.py builds it from fixed parts and passes values as args)."""
+        """A read-only SELECT, built from fixed parts with the values passed as args."""
         assert sql.lstrip().upper().startswith("SELECT")
         with self._lock:
             return self._conn.execute(sql, args).fetchall()
@@ -620,8 +612,6 @@ class Database:
                 "SELECT seq, ts, data FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                 (run_id, after_seq, limit)).fetchall()
         return [{"seq": r["seq"], "ts": r["ts"], **json.loads(r["data"])} for r in rows]
-
-    # ---- findings (quality.py) ------------------------------------------------
 
     def add_finding(self, sandbox_id: str, run_id: str, kind: str, key: str, detail: str) -> None:
         with self._lock:
@@ -667,8 +657,6 @@ class Database:
         with self._lock:
             return {r[0]: r[1] for r in self._conn.execute(q + " GROUP BY kind", args).fetchall()}
 
-    # ---- queued tasks --------------------------------------------------------
-
     def queued_tasks(self, sandbox_id: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM queued_tasks WHERE sandbox_id = ? ORDER BY position, created_at",
@@ -698,8 +686,6 @@ class Database:
     def clear_queue(self, sandbox_id: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM queued_tasks WHERE sandbox_id = ?", (sandbox_id,))
-
-    # ---- uploads ----------------------------------------------------------------
 
     def insert_upload(self, row: dict[str, Any]) -> None:
         self.insert_row("uploads", row)
@@ -749,8 +735,6 @@ class Database:
                                       (task_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    # ---- push subscriptions --------------------------------------------------
-
     def save_push_subscription(self, endpoint: str, p256dh: str, auth: str, label: str | None) -> None:
         with self._lock:
             self._conn.execute(
@@ -778,8 +762,6 @@ class Database:
                 # A device that has failed many times in a row is gone for good.
                 self._conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ? AND failures >= 20", (endpoint,))
 
-    # ---- sessions ending at logout -------------------------------------------------
-
     def revoke_session(self, sig: str, expires: float) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM revoked_sessions WHERE expires < ?", (time.time(),))
@@ -788,8 +770,6 @@ class Database:
     def session_revoked(self, sig: str) -> bool:
         with self._lock:
             return self._conn.execute("SELECT 1 FROM revoked_sessions WHERE sig = ?", (sig,)).fetchone() is not None
-
-    # ---- audit -------------------------------------------------------------
 
     def audit(self, ip: str, action: str, target: str | None = None, ok: bool = True,
               detail: dict[str, Any] | None = None) -> None:

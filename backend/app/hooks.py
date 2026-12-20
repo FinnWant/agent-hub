@@ -14,7 +14,7 @@ but not change them):
 
 The channel back to Kiln needs no network. `kiln-hook` saves its input (the hook's JSON) in the
 run directory and appends one marker line to the agent's output file, which Kiln already
-follows (see runners.py). Kiln reads the input when a handler wants it. A hook that waits polls
+follows. Kiln reads the input when a handler wants it. A hook that waits polls
 for Kiln's reply, a root-owned file the agent can't forge, and gives up (no decision: Claude Code
 carries on) after its wait time.
 
@@ -64,7 +64,7 @@ exit 0
 """
 
 
-# kiln-ask "question" ["option" ...]: the agent asks the owner (owner.py). Same channel as the
+# kiln-ask "question" ["option" ...]: the agent asks the owner. Same channel as the
 # hooks: the question (then a \x1e line, then one option per line) goes to Kiln as a "KilnAsk"
 # call, and the answer, or a "no answer yet" note, is printed.
 ASK_SCRIPT = r"""#!/bin/bash
@@ -80,7 +80,7 @@ q=$1; shift
 """
 
 
-# kiln <command> [args]: a mission agent's tools (orchestrator.py). Same channel again: the working
+# kiln <command> [args]: a mission agent's tools. Same channel again: the working
 # directory and the arguments, NUL-separated, go to Kiln as a "KilnTool" call; Kiln prints the
 # result (exit 2 with the reason on stderr if it can't).
 KILN_SCRIPT = r"""#!/bin/bash

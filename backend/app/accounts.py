@@ -1,6 +1,6 @@
 """Claude accounts as lanes: up to two subscriptions, each sandbox's runs on one of them.
 
-The plan's rule: lanes, not a pool. Anthropic's terms allow more than one subscription, and the
+Lanes, not a pool: Anthropic's terms allow more than one subscription, and the
 Claude Code legal page assumes "ordinary, individual usage". So Kiln never spreads one piece of
 work across accounts or moves a run to the other account when one is at its limit. Each
 sandbox names its account, and its runs use that one.
@@ -16,8 +16,8 @@ Hitting a limit pauses that lane:
   * a run that ended because of the limit gets a task at the front of its sandbox's queue to
     continue it (same branch and agent session), so the work picks up at the reset by itself.
 
-Usage per account is what the gateway metered for the account's runs (estimated at API prices,
-see usage.py), over the last 5 hours and 7 days: the windows subscription limits work in.
+Usage per account is what the gateway metered for the account's runs (estimated at API prices),
+over the last 5 hours and 7 days: the windows subscription limits work in.
 """
 
 from __future__ import annotations
@@ -109,8 +109,6 @@ class Lanes:
         self.lane_stopped: set[str] = set()  # runs that ended because their account hit its limit
         self._notified: dict[str, float] = {}
 
-    # ---- queries -------------------------------------------------------------
-
     @staticmethod
     def configured() -> list[str]:
         return [a for a in ACCOUNTS if a in config.settings.claude_tokens]
@@ -142,8 +140,6 @@ class Lanes:
         if runner is None or not getattr(runner, "via_gateway", False):
             return None
         return getattr(runner, "gateway", None)
-
-    # ---- the loop ------------------------------------------------------------
 
     async def run(self) -> None:
         while True:
@@ -211,8 +207,6 @@ class Lanes:
             self.m.pause_clock(run, -1)
             self.m._sys(run, f"{label(account)}'s usage limit has reset: the agent carries on")
 
-    # ---- runs that the limit stopped -------------------------------------------
-
     async def run_ended(self, run: Run) -> bool:
         """After a run ends: if its account hit its limit during the run and the run didn't
         succeed, queue a task to continue it at the front of the queue. True if it did."""
@@ -242,8 +236,6 @@ class Lanes:
         self.m._sys(run, f"Stopped by {label(account)}'s usage limit. It continues by itself at "
                          f"{_clock(self.limited_until(account) or time.time())} (queued first).")
         return True
-
-    # ---- for the API -----------------------------------------------------------
 
     def summary(self) -> list[dict[str, Any]]:
         now = time.time()
