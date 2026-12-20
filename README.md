@@ -121,8 +121,10 @@ Put agent repositories in their own GitHub organization (a free one is fine) and
 app on **all repositories** of that organization: new repositories are then covered at once, with
 nothing to add, and your other repositories stay out of reach.
 
-1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**. Any name (e.g.
-   `kiln-agent`) and homepage URL; turn **Webhook** off.
+1. Create the app **from the organization**, so it can be installed there: the organization's
+   Settings → Developer settings → GitHub Apps → **New GitHub App**. (An app made under your
+   personal settings with "Only on this account" can't be installed on an organization.) Any
+   name (e.g. `kiln-agent`) and homepage URL; turn **Webhook** off.
 2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**
    (Metadata: Read-only is added by GitHub). Leave everything else, Workflows and Administration
    included, at No access. "Only on this account" for where it can be installed.
