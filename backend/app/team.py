@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from .db import Run
     from .runs import RunManager
 
-ROLES_VERSION = "2026-12-18.1"
+ROLES_VERSION = "2026-12-20.1"
 PLUGINS_DIR = "/usr/local/lib/kiln/plugins"
 BASE_PLUGIN = f"{PLUGINS_DIR}/kiln"
 TEAM_PLUGIN = f"{PLUGINS_DIR}/kiln-team"
@@ -102,9 +102,13 @@ a summary of it:
 5. Duplication: does a new function or module repeat something that already exists in the
    repository (search for it)?
 6. Scope: changes unrelated to the request, new dependencies nobody asked for.
+7. Comments in the diff: ask to remove ones that repeat what the code says, excuse a workaround
+   (the workaround is the defect: ask for the cause to be fixed), are commented-out code, or no
+   longer match the code next to them. A short comment on why something surprising must stay
+   is fine.
 
 Only ask for changes that matter: a real defect, a missing piece of the request, missing tests,
-duplicated code. Not style preferences.
+duplicated code, the comments in 7. Not style preferences.
 
 Your last line must be exactly one of:
 VERDICT: approve
