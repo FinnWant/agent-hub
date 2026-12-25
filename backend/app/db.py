@@ -287,6 +287,9 @@ MIGRATIONS = [
     ("queued_tasks", "continue_from", "TEXT"),   # continue this run (continue_previous: the latest)
     ("queued_tasks", "push_to", "TEXT"),
     ("queued_tasks", "attempts", "INTEGER"),
+    ("runs", "playbook_id", "TEXT"),             # the playbook its prompt came from
+    ("queued_tasks", "playbook_id", "TEXT"),
+    ("queued_tasks", "fresh", "INTEGER NOT NULL DEFAULT 0"),  # from the base branch, not the latest work
 ]
 
 # A finished run's work, from the owner's side. ready: waiting for a look; changes: sent back with
@@ -405,6 +408,7 @@ class Run:
     pr_state: str | None = None
     pr_checked_at: float | None = None
     pr_fixes: int = 0
+    playbook_id: str | None = None
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)

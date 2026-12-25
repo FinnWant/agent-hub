@@ -47,10 +47,13 @@ class TaskQueue:
             continue_previous: bool, ip: str, attachments: list[str] | None = None, model: str | None = None,
             effort: str | None = None, mode: str | None = None, source: str | None = None,
             continue_from: str | None = None, push_to: str | None = None,
-            attempts: int | None = None) -> dict[str, Any]:
+            attempts: int | None = None, fresh: bool = False, playbook_id: str | None = None) -> dict[str, Any]:
         """Queue a task. Besides the owner's own: schedules, issues and pull request fixes queue
-        theirs with a `source`; `continue_from` continues that run, `push_to` see RunManager.create."""
+        theirs with a `source`; `continue_from` continues that run, `push_to` see RunManager.create.
+        `fresh`: start from the base branch, not the latest work; `playbook_id`: the prompt's playbook."""
         self.m.sandboxes.get(sandbox_id)
+        if playbook_id is not None:
+            self.m.playbooks.get(playbook_id)
         if runner not in self.m.runners:
             raise SandboxError(f"Unknown runner {runner!r}")
         try:
@@ -68,7 +71,8 @@ class TaskQueue:
                                     "timeout": timeout, "max_turns": max_turns,
                                     "continue_previous": int(continue_previous), "model": model, "effort": effort,
                                     "mode": None if mode == "single" else mode, "source": source,
-                                    "continue_from": continue_from, "push_to": push_to, "attempts": attempts})
+                                    "continue_from": continue_from, "push_to": push_to, "attempts": attempts,
+                                    "fresh": int(fresh), "playbook_id": playbook_id})
         self.db.audit(ip, "queue.add", sandbox_id, detail={"task": tid, "prompt": prompt[:200]})
         return self.view(sandbox_id)
 
@@ -155,7 +159,8 @@ class TaskQueue:
                                     continue_from=parent.id if parent else None, from_task=task["id"],
                                     mission=task.get("mode") == "mission" and parent is None,
                                     model=task.get("model"), effort=task.get("effort"),
-                                    source=task.get("source") or "queue", push_to=task.get("push_to"))
+                                    source=task.get("source") or "queue", push_to=task.get("push_to"),
+                                    fresh=bool(task.get("fresh")), playbook_id=task.get("playbook_id"))
             except SandboxError as e:
                 reasons = getattr(e, "reasons", None)
                 self._pause(sandbox_id, f"Paused: couldn't start the next task: {' '.join(reasons) if reasons else e}")
