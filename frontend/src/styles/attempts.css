@@ -1,0 +1,253 @@
+/* Attempts and run options: the composer's options, run chips, and a group's attempts side by side. */
+
+.run-options-toggle.is-set {
+  color: var(--text-secondary);
+}
+
+.run-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.run-options-row,
+.run-options-models {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.run-options-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.run-options-field .input {
+  height: 30px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.run-options-field .segmented button {
+  min-width: 0;
+}
+
+.run-options-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.run-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+  white-space: nowrap;
+}
+
+/* The default model, as the run used it: shown, but quieter than a choice. */
+.run-chip.is-default {
+  border-style: dashed;
+  color: var(--text-tertiary);
+  background: transparent;
+}
+
+.run-item-pick {
+  color: var(--status-review);
+}
+
+.attempts {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.attempts.is-picking {
+  border-color: rgb(168 139 250 / 0.4);
+}
+
+.attempts-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 28px;
+  font-size: var(--text-base);
+}
+
+.attempts-head .spacer {
+  flex: 1;
+}
+
+.attempts-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.attempts-error {
+  margin-top: var(--space-3);
+}
+
+.attempts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attempt-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--sheen), var(--bg-surface);
+  box-shadow: var(--highlight);
+  transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+
+.attempt-card.attempt-running {
+  border-color: rgb(111 160 255 / 0.25);
+}
+
+.attempt-card.is-kept {
+  border-color: var(--status-success);
+}
+
+.attempt-card.is-dropped {
+  opacity: 0.6;
+}
+
+.attempt-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.attempt-kept {
+  background: var(--status-success-subtle);
+  color: var(--status-success);
+}
+
+.attempt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.attempt-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1-5) var(--space-3);
+  margin: 0;
+}
+
+.attempt-facts div {
+  min-width: 0;
+}
+
+.attempt-facts dt {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.attempt-facts dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attempt-pass {
+  color: var(--status-success) !important;
+}
+
+.attempt-fail {
+  color: var(--status-danger) !important;
+}
+
+/* The summary's first lines; the whole report is on the attempt's own run. */
+.attempt-summary {
+  margin: 0;
+  max-height: 6.4em;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+.attempt-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--status-danger);
+  overflow-wrap: anywhere;
+}
+
+.attempt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: auto;
+}
+
+/* On a row of its own, so the cards' links line up whether or not a card can be picked. */
+.attempt-pick {
+  order: -1;
+  flex-basis: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 900px) {
+  .attempts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .attempt-actions .btn,
+  .attempts-head .btn,
+  .run-options .segmented button,
+  .run-options-field .input {
+    min-height: 44px;
+  }
+}
+
+.run-item-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.run-item-chips:empty {
+  display: none;
+}

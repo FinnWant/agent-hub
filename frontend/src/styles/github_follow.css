@@ -1,0 +1,267 @@
+/* Following pull requests and taking issues: the run panel's GitHub lines and the sandbox setting. */
+
+.gh-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+
+.gh-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  min-height: 28px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.gh-icon {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.gh-line-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gh-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.gh-link:hover {
+  text-decoration: underline;
+}
+
+.gh-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.gh-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+.gh-line-main .gh-title {
+  max-width: 42ch;
+}
+
+.gh-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.gh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--bg-active);
+  color: var(--text-secondary);
+}
+
+.gh-chip .link-button {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gh-ok { background: var(--status-success-subtle); color: var(--status-success); }
+.gh-bad { background: var(--status-danger-subtle); color: var(--status-danger); }
+.gh-wait { background: var(--status-warning-subtle); color: var(--status-warning); }
+.gh-info { background: var(--status-info-subtle); color: var(--status-info); }
+.gh-merged { background: rgb(168 139 250 / 0.14); color: var(--violet-400); }
+.gh-idle { background: var(--bg-active); color: var(--text-tertiary); }
+
+.gh-check {
+  margin-left: auto;
+}
+
+/* .btn's own shadow would hide the global focus ring */
+.gh-lines .btn:focus-visible,
+.gh-settings .btn:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.gh-queue-issue {
+  flex: none;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+}
+
+.gh-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.gh-banner {
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.gh-banner .btn {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Settings */
+.gh-settings {
+  padding: 0;
+}
+
+.gh-divider {
+  height: 1px;
+  margin: 0 var(--space-5);
+  background: var(--border-subtle);
+}
+
+.gh-toggle-row .toggle::before {
+  content: "";
+  position: absolute;
+  inset: -12px -6px;
+}
+
+.gh-label-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
+}
+
+.gh-label-name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.gh-label-row .input {
+  width: 220px;
+  max-width: 100%;
+}
+
+.gh-label-row .input[aria-invalid="true"] {
+  border-color: var(--status-danger);
+}
+
+.gh-help {
+  margin: var(--space-1-5) 0 0;
+  padding: 0 var(--space-5);
+  max-width: 72ch;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.gh-help-bad {
+  color: var(--status-danger);
+}
+
+.gh-settings > :last-child {
+  margin-bottom: var(--space-4);
+}
+
+.gh-issues {
+  list-style: none;
+  margin: var(--space-3) var(--space-5) 0;
+  padding: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gh-issues li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.gh-issues .gh-title {
+  flex: 1;
+  color: var(--text-secondary);
+}
+
+.gh-issue-state,
+.gh-issue-when {
+  flex: none;
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 760px) {
+  .gh-check,
+  .gh-banner .btn,
+  .gh-label-row .btn {
+    min-height: 44px;
+  }
+
+  .gh-line {
+    min-height: 0;
+  }
+
+  .gh-icon {
+    display: none;
+  }
+
+  .gh-line-main {
+    flex-wrap: wrap;
+    column-gap: var(--space-1-5);
+  }
+
+  .gh-line-main .gh-title {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+
+  .gh-check {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .gh-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gh-banner .btn {
+    margin-left: 0;
+  }
+
+  .gh-label-row {
+    flex-wrap: wrap;
+  }
+
+  .gh-label-row .input {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .gh-line a.gh-link,
+  .gh-issues a.gh-link {
+    min-height: 44px;
+  }
+
+  .gh-issues .gh-issue-when {
+    display: none;
+  }
+}

@@ -116,12 +116,12 @@ def test_changed_lines_and_coverage_of_them():
 def test_settings_api_sets_quality_gates(admin):
     sb = make_sandbox(admin)
     assert sb["quality"] == {"fast_cmd": "", "protected": [], "coverage_cmd": "", "coverage_file": "coverage.xml",
-                             "coverage_floor": 80}
+                             "coverage_floor": 80, "screenshots": False}
     out = set_quality(admin, sb["id"], fast_cmd=" ruff check {file} ", protected="tests/acceptance/**\n# x\nMakefile",
                       coverage_cmd="pytest --cov --cov-report=xml", coverage_floor=90)
     assert out["quality"] == {"fast_cmd": "ruff check {file}", "protected": ["tests/acceptance/**", "Makefile"],
                               "coverage_cmd": "pytest --cov --cov-report=xml", "coverage_file": "coverage.xml",
-                              "coverage_floor": 90}
+                              "coverage_floor": 90, "screenshots": False}
     out = set_quality(admin, sb["id"], fast_cmd="")  # the rest stay
     assert out["quality"]["fast_cmd"] == "" and out["quality"]["coverage_floor"] == 90
     bad = admin.patch(f"/api/sandboxes/{sb['id']}", json={"quality": {"protected": "../x"}}, headers=CSRF)

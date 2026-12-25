@@ -168,7 +168,7 @@ export default function NotificationsDialog({ onClose }: { onClose: () => void }
             {info.devices.map((d) => (
               <li key={d.endpoint}>
                 <span>{d.label ?? d.endpoint_host}{d.endpoint === subscribed && <span className="muted"> (this device)</span>}</span>
-                <span className="muted mono">{d.last_ok_at ? `last sent ${ago(d.last_ok_at)}` : `added ${ago(d.created_at)}`}</span>
+                <span className="muted num">{d.last_ok_at ? `last sent ${ago(d.last_ok_at)}` : `added ${ago(d.created_at)}`}</span>
                 <button className="btn btn-ghost btn-sm" disabled={busy}
                   onClick={() => act(async () => { await api.pushUnsubscribe(d.endpoint); }, "Device removed")}>
                   Remove

@@ -31,6 +31,21 @@ from .docker_backend import Backend, BackendError
 MAX_LINE = 20_000         # characters kept from one output line
 MAX_TOOL_RESULT = 4_000   # characters of a tool result shown in the log
 MAX_MESSAGE = 4_000       # characters in one message sent to a running agent
+
+# What a run may ask for: a model alias Claude Code knows, or a full model id; an effort level.
+MODEL_RE = re.compile(r"(opus|sonnet|haiku|fable|claude-[a-z0-9][a-z0-9.-]{2,60})")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def check_choice(model: str | None, effort: str | None) -> tuple[str | None, str | None]:
+    """A run's model and effort, validated (they end up on the agent's command line)."""
+    model = (model or "").strip() or None
+    effort = (effort or "").strip() or None
+    if model and not MODEL_RE.fullmatch(model):
+        raise RunError(f"Unknown model {model!r}: use opus, sonnet, haiku, fable or a full claude-... id")
+    if effort and effort not in EFFORTS:
+        raise RunError(f"Effort must be one of {', '.join(EFFORTS)}")
+    return model, effort
 RUN_ROOT = "/tmp/kiln-runs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 AGENT_TOOLS = ("Agent", "Task")  # Claude Code's subagent tool (Task in older releases)
@@ -61,6 +76,8 @@ class RunSpec:
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
     role: str = ""       # a mission's lead or builder; "" otherwise
     workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
+    model: str = ""      # chosen for this run; "" uses the configured default for its role
+    effort: str = ""
 
 
 @dataclass
@@ -453,7 +470,8 @@ SYSTEM_PROMPT = (
     "Finish with a short summary under these headings (skip empty ones): Done, Not done, Assumptions, "
     "How to verify, Risks. " + REPORT_STYLE + " "
     "If you start a web server for the owner to preview, it must listen on 0.0.0.0 port {preview_port} "
-    "and keep running in the background."
+    "and keep running in the background. "
+    "When your change affects what a page shows, look at it in a browser as the kiln:screenshots skill says."
 )
 
 
@@ -518,10 +536,12 @@ class ClaudeCodeRunner(ExecRunner):
         """Install this run's hooks (always, so a previous run's hooks never linger)."""
         from .hooks import provision_entries
 
+        from .evidence import shot_entries
         from .team import plugin_entries
 
         entries = provision_entries(run_dir(spec.run_id), spec.run_id, spec.hooks, spec.hook_matchers)
-        await asyncio.to_thread(self.backend.put_tree, spec.container_id, entries + plugin_entries())
+        await asyncio.to_thread(self.backend.put_tree, spec.container_id,
+                                entries + plugin_entries() + shot_entries())
 
     def session_exists(self, spec: RunSpec) -> bool:
         """Claude Code keeps sessions in ~/.claude/projects/<dir>/<id>.jsonl in the sandbox."""
@@ -598,8 +618,7 @@ class ClaudeCodeRunner(ExecRunner):
 
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt = builder_prompt(spec)
-            if s.team_builder_model:
-                argv += ["--model", s.team_builder_model]
+            model, effort = spec.model or s.team_builder_model, spec.effort
         elif spec.team:
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt += lead_prompt(spec.start_sha, mission=spec.role == "lead")
@@ -607,12 +626,17 @@ class ClaudeCodeRunner(ExecRunner):
                 from .orchestrator import mission_prompt
 
                 prompt += mission_prompt()
-            if s.team_lead_model:
-                argv += ["--model", s.team_lead_model]
-            if s.team_lead_effort:
-                argv += ["--effort", s.team_lead_effort]
-        elif s.agent_model:
-            argv += ["--model", s.agent_model]
+            model, effort = spec.model or s.team_lead_model, spec.effort or s.team_lead_effort
+        else:
+            model, effort = spec.model or s.agent_model, spec.effort
+        if spec.role == "attempt":
+            from .attempts import attempt_prompt
+
+            prompt += attempt_prompt(spec)
+        if model:
+            argv += ["--model", model]
+        if effort:
+            argv += ["--effort", effort]
         argv += ["--append-system-prompt", prompt]
         if spec.resume_session and SESSION_ID.fullmatch(spec.resume_session):
             argv += ["--resume", spec.resume_session]
@@ -632,7 +656,8 @@ class ClaudeCodeRunner(ExecRunner):
     def kiln_env(spec: RunSpec) -> dict[str, str]:
         from .hooks import run_reply_dir
 
-        return {"KILN_RUN_DIR": run_dir(spec.run_id), "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
+        return {"KILN_RUN_ID": spec.run_id, "KILN_RUN_DIR": run_dir(spec.run_id),
+                "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
                 "KILN_ASK_WAIT": str(config.settings.ask_wait),
                 "KILN_TOOL_WAIT": str(config.settings.verify_timeout + 120)}
 
@@ -780,18 +805,29 @@ class DemoProcess:
                     {"type": "log", "kind": "text", "text": f"(demo) Noted: {text[:200]}"}]
         return evs
 
+    def _fails(self) -> bool:
+        """The prompt's last line (after any [Kiln] note) is "fail", or "fail 2" for attempt 2 alone."""
+        last = (self.spec.prompt.strip().splitlines() or [""])[-1].strip()
+        n = re.search(r"\[Kiln\] You are attempt (\d+) of", self.spec.prompt)
+        return last == "fail" or bool(n and last == f"fail {n.group(1)}")
+
     async def events(self) -> AsyncIterator[dict[str, Any]]:
-        if (self.spec.prompt.strip().splitlines() or [""])[-1] == "fail":  # after any [Kiln] note
+        if self._fails():
             self._done = True
             yield {"type": "log", "kind": "error", "text": "Simulated failure"}
             self.outcome = Outcome(exit_code=1, is_error=True, error="Simulated failure")
             return
         script = DEMO_SCRIPT
+        scale, cost = self.scale, 0.0123
+        if self.spec.role == "attempt":  # attempts take their own time and cost, so they can be compared
+            n = int(self.spec.run_id[:4], 16) if re.fullmatch(r"[0-9a-f]{4}.*", self.spec.run_id) else 0
+            scale *= 1 + (n % 7) / 4
+            cost = {"opus": 0.41, "sonnet": 0.17, "haiku": 0.04, "fable": 0.62}.get(self.spec.model, 0.21) * (1 + n % 5 / 10)
         if self.spec.team:
             script = DEMO_SCRIPT[:2] + DEMO_TEAM_START + DEMO_SCRIPT[2:-1] + DEMO_TEAM_END + DEMO_SCRIPT[-1:]
         for delay, ev in script:
             try:
-                await asyncio.wait_for(self._cancel.wait(), timeout=delay * self.scale)
+                await asyncio.wait_for(self._cancel.wait(), timeout=delay * scale)
                 return
             except TimeoutError:
                 for reply in self._replies():
@@ -800,8 +836,9 @@ class DemoProcess:
         self._done = True
         for reply in self._replies():
             yield reply
-        self.outcome = Outcome(exit_code=0, is_error=False, cost_usd=0.0123, num_turns=4)
-        yield {"type": "cost", "cost_usd": 0.0123, "turns": 4, "duration_ms": 6400}
+        cost = round(cost, 4)
+        self.outcome = Outcome(exit_code=0, is_error=False, cost_usd=cost, num_turns=4)
+        yield {"type": "cost", "cost_usd": cost, "turns": 4, "duration_ms": 6400}
 
     async def cancel(self) -> None:
         self._cancel.set()

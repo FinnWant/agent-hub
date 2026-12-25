@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type Run, type TidyGroup, type TidyPlan } from "../lib/api";
-import { Dialog, Icon, useToast } from "./ui";
+import { Dialog, Icon, Menu, useToast, type MenuItem } from "./ui";
 
 /** A run's name: the owner's, else the first line of its prompt. */
 export function runTitle(run: Pick<Run, "title" | "prompt">): string {
@@ -9,8 +9,17 @@ export function runTitle(run: Pick<Run, "title" | "prompt">): string {
   return first.length > 80 ? `${first.slice(0, 77)}…` : first;
 }
 
-/** The run page's title row: rename, pin, archive. */
-export function RunTitle({ run, active, onUpdated }: { run: Run; active: boolean; onUpdated: (run: Run) => void }) {
+/**
+ * The run page's title row: its name, the actions that matter now (`actions`), and a labelled
+ * More menu with the rest: the run's own (`more`), then rename, pin and archive.
+ */
+export function RunTitle({ run, active, onUpdated, actions, more = [] }: {
+  run: Run;
+  active: boolean;
+  onUpdated: (run: Run) => void;
+  actions?: ReactNode;
+  more?: (MenuItem | false | null | undefined)[];
+}) {
   const toast = useToast();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -44,30 +53,30 @@ export function RunTitle({ run, active, onUpdated }: { run: Run; active: boolean
   return (
     <div className="run-title-row">
       <h2 className="run-title" title={run.title ? "Your name for this run" : "From the first line of the prompt"}>
+        {run.pinned && <span className="run-title-pin" title="Pinned"><Icon name="pin" size={14} /><span className="visually-hidden">Pinned: </span></span>}
         {runTitle(run)}
       </h2>
       {run.archived && <span className="badge">Archived</span>}
       {run.tidied_at && <span className="badge" title="Tidy up removed its branch">Branch removed</span>}
       <span className="run-title-tools">
-        <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-          onClick={() => { setDraft(run.title ?? ""); setEditing(true); }}>
-          Rename
-        </button>
-        {!run.archived && (
-          <button type="button" className={`btn btn-ghost btn-sm btn-icon ${run.pinned ? "is-on" : ""}`} disabled={busy}
-            aria-pressed={run.pinned} aria-label={run.pinned ? "Unpin" : "Pin"}
-            title={run.pinned ? "Unpin" : "Pin: keep it at the top, and Tidy up leaves it alone"}
-            onClick={() => save({ pinned: !run.pinned })}>
-            <Icon name="pin" size={14} />
-          </button>
-        )}
-        <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={busy || (active && !run.archived)}
-          aria-label={run.archived ? "Unarchive" : "Archive"}
-          title={run.archived ? "Unarchive: show it in the list again"
-            : active ? "A run that's going can't be archived" : "Archive: hide it from the list (search still finds it)"}
-          onClick={() => save({ archived: !run.archived }, run.archived ? "Back in the list" : "Archived")}>
-          <Icon name="archive" size={14} />
-        </button>
+        {actions}
+        <Menu items={[
+          ...more,
+          { label: "Rename", disabled: busy, onSelect: () => { setDraft(run.title ?? ""); setEditing(true); } },
+          !run.archived && {
+            label: run.pinned ? "Unpin" : "Pin",
+            hint: run.pinned ? undefined : "Keeps it at the top; Tidy up leaves it alone",
+            disabled: busy,
+            onSelect: () => save({ pinned: !run.pinned }, run.pinned ? "Unpinned" : "Pinned"),
+          },
+          {
+            label: run.archived ? "Unarchive" : "Archive",
+            hint: run.archived ? "Show it in the list again"
+              : active ? "A run that's going can't be archived" : "Hides it from the list; search still finds it",
+            disabled: busy || (active && !run.archived),
+            onSelect: () => save({ archived: !run.archived }, run.archived ? "Back in the list" : "Archived"),
+          },
+        ]} />
       </span>
     </div>
   );
@@ -75,12 +84,12 @@ export function RunTitle({ run, active, onUpdated }: { run: Run; active: boolean
 
 const GROUP_INFO: Record<TidyGroup, { title: string; detail: string; risky?: boolean; defaultOn: boolean }> = {
   merged: { title: "Merged branches", defaultOn: true,
-    detail: "Branches whose work is already in the base branch, and their checkpoints. Nothing is lost." },
+    detail: "Branches whose work is already in the base branch (or merged through their pull request), and their checkpoints. Nothing is lost." },
   leftovers: { title: "Leftovers", defaultOn: true,
     detail: "Builder worktrees and scratch directories of runs that have ended." },
   old: { title: "Old runs", defaultOn: false,
     detail: "Archive finished runs from more than a month ago. They're hidden from the list, not deleted." },
-  archived: { title: "Branches of archived runs", defaultOn: false, risky: true,
+  archived: { title: "Branches of archived or discarded runs", defaultOn: false, risky: true,
     detail: "Not merged: their changes are gone after this, unless they were pushed or a pull request has them." },
 };
 const ORDER: TidyGroup[] = ["merged", "leftovers", "old", "archived"];

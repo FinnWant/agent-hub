@@ -17,6 +17,12 @@ export interface Sandbox {
   created_at: number;
   updated_at: number;
   allow_push: boolean;
+  /** kiln.toml from the base branch, as the server read it (null: none). */
+  repo_config?: string | null;
+  /** Follow its runs' pull requests (CI and review comments go back to an agent). */
+  follow_prs?: boolean;
+  /** Take GitHub issues labelled for Kiln as queued tasks. */
+  take_issues?: boolean;
   preview_port: number | null;
   preview_url: string | null;
   workspace_bytes: number | null;
@@ -111,6 +117,11 @@ export type TidyGroup = "merged" | "archived" | "leftovers" | "old";
 export interface TidyItem { run: string; what: string; title?: string; branch?: string; kind?: string }
 export interface TidyPlan { sandbox_id: string; note: string | null; count: number; groups: Record<TidyGroup, TidyItem[]> }
 
+/** ready: waiting for the owner; changes: sent back with comments; pick: attempts to choose from. */
+export type ReviewState = "ready" | "changes" | "merged" | "discarded" | "pick";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
 export const attachmentUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}`;
 
 export interface Run {
@@ -122,6 +133,24 @@ export interface Run {
   pinned?: boolean;
   archived?: boolean;
   tidied_at?: number | null;
+  /** The owner's verdict on the run's work; see ReviewState. */
+  review?: ReviewState | null;
+  reviewed_at?: number | null;
+  /** Chosen for this run (null: the configured default). */
+  model?: string | null;
+  effort?: Effort | null;
+  /** Who started it: null (the owner), "queue", "schedule:<id>", "issue:<owner>/<repo>#<n>",
+   *  "pr:<run id>" (fixing that run's pull request), "attempts". */
+  source?: string | null;
+  /** Attempts of one prompt: the group's run id, and which attempt this is. */
+  group_id?: string | null;
+  attempt?: number | null;
+  /** Pushed to this branch (the pull request it fixes) instead of its own. */
+  push_to?: string | null;
+  pr_state?: "open" | "merged" | "closed" | null;
+  pr_fixes?: number;
+  /** The playbook its prompt came from. */
+  playbook_id?: string | null;
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
@@ -130,8 +159,9 @@ export interface Run {
   roles_version: string | null;
   mission_id: string | null;
   agent_id: string | null;
-  /** In a mission (a lead with builders): its role, and a builder's lead, task and worktree. */
-  role: "lead" | "builder" | null;
+  /** In a mission (a lead with builders): its role, and a builder's lead, task and worktree.
+   *  Attempts: "attempts" is the group's run, "attempt" one of its agents (lead_run_id: the group). */
+  role: "lead" | "builder" | "attempts" | "attempt" | null;
   lead_run_id: string | null;
   task_id: string | null;
   workdir: string | null;
@@ -188,6 +218,10 @@ export interface QueuedTask {
   /** Continue the run before it instead of starting fresh from the base branch. */
   continue_previous: boolean;
   attachments?: Attachment[];
+  model?: string | null;
+  effort?: Effort | null;
+  /** More than 1: starts as that many attempts. */
+  attempts?: number | null;
   position: number;
   created_at: number;
 }
@@ -291,8 +325,8 @@ export interface RunUsage {
 export type RunEvent = { seq: number; ts: number; /** Set on a helper's events: the tool call that started it. */ parent?: string } & (
   | { type: "log"; kind: "text" | "tool" | "tool_result" | "system" | "stderr" | "stdout" | "result" | "error" | "user";
       text: string; name?: string; is_error?: boolean }
-  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit" | "merge"; passed: boolean;
-      step?: "checks" | "protected" | "coverage" | "fast" | "review" | "merge"; task?: string;
+  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit" | "merge" | "setup"; passed: boolean;
+      step?: "checks" | "protected" | "coverage" | "fast" | "review" | "merge" | "setup"; task?: string;
       exit_code?: number | null; timed_out?: boolean; seconds: number; attempt?: number; file?: string;
       percent?: number | null }
   /** A helper (subagent) the lead started, and its return. */
@@ -504,7 +538,8 @@ function messageFrom(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** For the feature modules in lib/ that add their own calls. */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Requested-With"] = "agent-hub";
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -578,7 +613,7 @@ export const api = {
       "POST", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`, { groups }),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
     max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission";
-    attachments?: string[] }) =>
+    attachments?: string[]; model?: string; effort?: Effort; playbook_id?: string }) =>
     request<Run>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`, body),
   run: (id: string) => request<Run>("GET", `/runs/${encodeURIComponent(id)}`),
   mission: (runId: string) => request<Mission>("GET", `/runs/${encodeURIComponent(runId)}/mission`),
@@ -588,7 +623,8 @@ export const api = {
   syncSandbox: (id: string) => request<{ message: string }>("POST", `/sandboxes/${encodeURIComponent(id)}/sync`),
   queue: (sandboxId: string) => request<TaskQueue>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`),
   enqueue: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number; max_turns?: number;
-    continue_previous?: boolean; attachments?: string[] }) =>
+    continue_previous?: boolean; attachments?: string[]; model?: string; effort?: Effort; mode?: "single" | "mission";
+    fresh?: boolean; playbook_id?: string }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
   setQueuePaused: (sandboxId: string, paused: boolean) =>
     request<TaskQueue>("PATCH", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, { paused }),

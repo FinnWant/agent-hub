@@ -13,6 +13,13 @@ import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
+import { ReviewBar, ReviewTag } from "./ReviewBar";
+import { RunChips, RunOptionsButton, RunOptionsPanel, optionsBody, useRunOptions } from "./AttemptsOptions";
+import { AttemptOf, AttemptsPanel } from "./AttemptsPanel";
+import { attemptsApi } from "../lib/attempts";
+import { PlaybookPicker, RunOrigin } from "./PlaybookPicker";
+import { IssueRef, PullRequestStatus } from "./PullRequestStatus";
+import { EvidenceStrip } from "./EvidenceStrip";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -82,13 +89,25 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   // A fresh run of the same task: same prompt, agent and limits, new branch from the base.
   const rerun = async (run: Run) => {
     try {
-      started(await api.startRun(sb.id, {
+      const same = {
         prompt: run.prompt,
-        runner: run.runner,
         ...(run.built_on ? { build_on: run.built_on } : { fresh: true }),
-        ...(run.role === "lead" ? { mode: "mission" as const } : {}),
         timeout_minutes: Math.max(1, Math.round(run.timeout / 60)),
         max_turns: run.max_turns,
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
+      };
+      if (run.role === "attempts") {
+        const { attempts } = await attemptsApi.get(run.id);
+        const models = attempts.map((a) => a.model ?? null);
+        started((await attemptsApi.start(sb.id, { ...same, count: attempts.length,
+          ...(models.some(Boolean) ? { models } : {}) })).group);
+        return;
+      }
+      started(await api.startRun(sb.id, {
+        ...same,
+        runner: run.runner,
+        ...(run.role === "lead" ? { mode: "mission" as const } : {}),
       }));
     } catch (e) {
       const err = e as ApiError;
@@ -96,7 +115,15 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     }
   };
   const selected = picked ?? runs?.[0]?.id ?? null;
-  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at) ?? null;
+  // On a phone the run list and composer come before the run, so a run opened from a link
+  // (Home, the board, a notification) is brought into view instead of being a long scroll away.
+  const mainRef = useRef<HTMLElement>(null);
+  const shownRun = !!picked && !!runs;
+  useEffect(() => {
+    if (shownRun && window.matchMedia("(max-width: 900px)").matches) mainRef.current?.scrollIntoView({ block: "start" });
+  }, [picked, shownRun]);
+  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at
+    && r.review !== "merged" && r.review !== "discarded") ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
   // A mission's builders aren't in the list (they belong to their lead's run): fetch one when opened.
   const [linked, setLinked] = useState<Run | null>(null);
@@ -107,7 +134,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   const current = runs?.find((r) => r.id === selected) ?? (linked?.id === selected ? linked : null);
 
   return (
-    <div className="runs">
+    <div className={`runs${picked ? " has-picked" : ""}`}>
       <aside className="runs-side">
         <Composer sb={sb} system={system} busyRun={active ?? null} continuing={continuing} latestWork={latestWork}
           onClearContinue={() => setContinuing(null)}
@@ -142,24 +169,30 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
                 {r.pinned && <span className="run-item-pin" title="Pinned"><Icon name="pin" size={12} /></span>}
               </span>
               <span className="run-item-meta">
+                <ReviewTag review={r.review} />
                 {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
                 {r.parent_run_id && ` · continues ${r.parent_run_id.slice(0, 6)}`}
                 {r.built_on && ` · builds on ${r.built_on.slice(0, 6)}`}
+                <IssueRef item={r} />
                 {r.verify && ` · checks ${r.verify === "passed" ? "pass" : "fail"}`}
                 {r.cost_usd != null && ` · $${r.cost_usd.toFixed(2)}`}
+                {r.review === "pick" && <span className="run-item-pick"> · pick one</span>}
               </span>
+              <span className="run-item-chips"><RunChips run={r} /></span>
             </button>
           ))}
         </div>
       </aside>
-      <section className="runs-main">
+      <section className="runs-main" ref={mainRef}>
         {current ? (
           <RunView key={current.id} initial={current} system={system}
             onChange={(run) => setRuns((rs) => rs?.map((r) => (r.id === run.id ? run : r)) ?? rs)}
-            onContinue={active || current.role === "builder" ? undefined : setContinuing}
-            onRerun={active || sb.state !== "running" || current.role === "builder" ? undefined : rerun}
+            onContinue={active || current.role === "builder" || current.role === "attempt"
+              || (current.role === "attempts" && !current.commit_sha) ? undefined : setContinuing}
+            onRerun={active || sb.state !== "running" || current.role === "builder" || current.role === "attempt"
+              ? undefined : rerun}
             onOpen={setSelected}
-            canPr={pushable && current.role !== "builder"} />
+            canPr={pushable && current.role !== "builder" && current.role !== "attempt"} />
         ) : (
           <div className="card empty" style={{ height: "100%", justifyContent: "center" }}>
             <h2>Give the agent a task</h2>
@@ -195,18 +228,25 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [carryOn, setCarryOn] = useState(false);
   const [fresh, setFresh] = useState(false);
   const [mode, setMode] = useState<"single" | "mission">("single");
+  const [playbookId, setPlaybookId] = useState<string | null>(null);
   const base = sb.base_branch ?? "the base branch";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agent = system?.agent;
   const files = useAttachments(system);
   const [dragging, setDragging] = useState(false);
+  const opts = useRunOptions(sb.id, sb.memory);
 
   const blocked = sb.state !== "running" ? "Start the sandbox to run the agent."
     : agent && !agent.claude_token ? "No Claude token is set on the server (python -m app.set_secret claude)."
     : null;
   // While a run is going, new tasks join the queue and start when it ends.
   const queueing = !!busyRun;
+  const attemptsBlocked = continuing || (queueing && carryOn)
+    ? "Attempts each start from the latest work or the base branch, so they can't continue a run."
+    : mode === "mission" && (!queueing || playbookId) ? "Missions and attempts don't combine: a mission already splits the work across builders."
+    : null;
+  const choice = optionsBody(opts, !attemptsBlocked);
 
   const submit = async () => {
     if (!prompt.trim() || blocked || busy) return;
@@ -225,24 +265,40 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
       ...(turns ? { max_turns: Number(turns) } : {}),
     };
     try {
+      const several = choice.count > 1 ? { count: choice.count, ...(choice.models ? { models: choice.models } : {}) } : null;
       if (queueing) {
-        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
-          ...(files.ids.length ? { attachments: files.ids } : {}) }));
+        onQueued(await attemptsApi.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
+          ...(files.ids.length ? { attachments: files.ids } : {}), ...choice.choice,
+          ...(several ? { attempts: several.count, models: several.models } : {}),
+          ...(playbookId ? { playbook_id: playbookId, ...(fresh ? { fresh: true } : {}),
+            ...(mode === "mission" && !carryOn ? { mode } : {}) } : {}) }));
         files.clear();
         setPrompt("");
+        setPlaybookId(null);
+        setFresh(false);
         setCarryOn(false);
+        opts.done();
         return;
       }
-      const run = await api.startRun(sb.id, {
+      const common = {
         prompt: prompt.trim(),
         ...limits,
-        ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
-        ...(mode === "mission" && !continuing ? { mode } : {}),
+        ...choice.choice,
         ...(files.ids.length ? { attachments: files.ids } : {}),
-      });
+        ...(playbookId ? { playbook_id: playbookId } : {}),
+      };
+      const run = several
+        ? (await attemptsApi.start(sb.id, { ...common, ...several, ...(fresh ? { fresh: true } : {}) })).group
+        : await api.startRun(sb.id, {
+          ...common,
+          ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
+          ...(mode === "mission" && !continuing ? { mode } : {}),
+        });
       files.clear();
       setPrompt("");
+      setPlaybookId(null);
       setFresh(false);
+      opts.done();
       onStarted(run);
     } catch (e) {
       const err = e as ApiError;
@@ -291,6 +347,20 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
             <Icon name="clear" size={14} />
           </button>
         </div>
+      )}
+      {!continuing && (
+        <PlaybookPicker value={playbookId} prompt={prompt} disabled={!!blocked} onPrompt={setPrompt}
+          onClear={() => setPlaybookId(null)}
+          onPick={(c) => {
+            setPlaybookId(c.playbook.id);
+            setPrompt(c.prompt);
+            setMode(c.mode);
+            setMinutes(c.timeout_minutes ?? "");
+            setTurns(c.max_turns ?? "");
+            setFresh(c.fresh);
+            if (c.model) opts.setModel(c.model);
+            if (c.effort) opts.setEffort(c.effort);
+          }} />
       )}
       <label htmlFor="prompt" className="visually-hidden">Task for the agent</label>
       <textarea id="prompt" ref={inputRef} className="input composer-input" rows={4} maxLength={20000}
@@ -348,21 +418,23 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         <div className="composer-advanced">
           <label>
             Time limit
-            <input className="input mono" type="number" min={1} max={agent ? agent.run_timeout_max / 60 : 240}
+            <input className="input num" type="number" min={1} max={agent ? agent.run_timeout_max / 60 : 240}
               placeholder={`${defMin}`} value={minutes} onChange={(e) => setMinutes(e.target.value ? Number(e.target.value) : "")} />
             <span>min</span>
           </label>
           <label>
             Turns
-            <input className="input mono" type="number" min={1} max={500} placeholder={`${defTurns}`} value={turns}
+            <input className="input num" type="number" min={1} max={500} placeholder={`${defTurns}`} value={turns}
               onChange={(e) => setTurns(e.target.value ? Number(e.target.value) : "")} />
           </label>
         </div>
       )}
+      <RunOptionsPanel opts={opts} blocked={attemptsBlocked} />
       {(error || blocked) && <p className={error ? "composer-error" : "composer-note"}>{error ?? blocked}</p>}
       <div className="composer-foot">
         <div className="composer-tools">
           <AttachButton onFiles={files.add} disabled={!!blocked} />
+          <RunOptionsButton opts={opts} attemptsOk={!attemptsBlocked} />
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
             aria-expanded={advanced}>
             {minutes || defMin} min · {turns || defTurns} turns
@@ -370,7 +442,8 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         </div>
         <button className="btn btn-primary" onClick={submit}
           disabled={!prompt.trim() || !!blocked || busy || files.uploading}>
-          {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue" : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
+          {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue"
+            : choice.count > 1 ? `Run ${choice.count} attempts` : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
         </button>
       </div>
     </div>
@@ -410,10 +483,12 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
             <span className="run-queue-prompt" title={t.prompt}>
               {t.prompt.split("\n")[0]}
               {t.continue_previous && <span className="muted"> · continues the run before</span>}
+              {(t.attempts ?? 1) > 1 && <span className="muted"> · {t.attempts} attempts</span>}
               {!!t.attachments?.length && (
                 <span className="muted"> · {t.attachments.length} file{t.attachments.length === 1 ? "" : "s"}</span>
               )}
             </span>
+            <IssueRef item={t} link />
             <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={busy || i === 0}
               aria-label="Move up" title="Move up" onClick={() => act(() => api.moveQueued(sb.id, t.id, -1))}>
               <Icon name="arrowUp" size={14} />
@@ -447,6 +522,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
   const [cancelling, setCancelling] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [details, setDetails] = useState(false);
   const openPr = async () => {
     setOpening(true);
     try {
@@ -565,52 +641,52 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
       style={prefs.head != null ? ({ "--head-max": `${prefs.head}px` } as CSSProperties) : undefined}>
       <header className="run-head" ref={headRef}>
         <div className="run-head-top">
-          <RunBadge state={run.state} />
-          {run.verify && <CheckBadge passed={run.verify === "passed"} rounds={run.verify_attempts} />}
-          <span className="mono muted">{duration(run, now)}</span>
-          {run.usage ? (
-            <span className="mono muted" title={usageTitle(run)}>
-              ≈${run.usage.cost.toFixed(2)}{run.budget_usd ? ` of $${run.budget_usd.toFixed(2)}` : ""}
-            </span>
-          ) : costUsd != null && <span className="mono muted" title="Estimated by Claude Code">${costUsd.toFixed(3)}</span>}
-          {run.usage && run.usage.context > 0 && (
-            <span className="mono muted" title={`Prompt size of the last ${run.usage.model} call`}>
-              {Math.round(run.usage.context / 1000)}k context
-            </span>
-          )}
-          {turnsUsed != null && <span className="mono muted">{turnsUsed}/{run.max_turns} turns</span>}
-          <span className="spacer" />
-          {conn !== "live" && active && <span className="muted" style={{ fontSize: 12 }}>reconnecting…</span>}
-          {!active && onContinue && run.base_branch && run.runner === "claude-code" && (
-            <button className="btn btn-sm" onClick={() => onContinue(run)}
-              title="Start a new run on top of this one's branch, in the same agent session">
-              Continue
+          <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }}
+            actions={<>
+              {conn !== "live" && active && <span className="muted run-reconnecting">reconnecting…</span>}
+              {!active && run.pr_url && (
+                <a className="btn btn-sm" href={run.pr_url} target="_blank" rel="noreferrer">
+                  Pull request <Icon name="external" size={14} />
+                </a>
+              )}
+              {active && (
+                <button className="btn btn-danger btn-sm" onClick={cancel} disabled={cancelling}>
+                  <Icon name="stop" size={14} /> {cancelling ? "Cancelling…" : "Stop run"}
+                </button>
+              )}
+            </>}
+            more={[
+              !active && onContinue && !!run.base_branch && run.runner === "claude-code" && {
+                label: "Continue", hint: "A new run on this branch, in the same agent session", onSelect: () => onContinue(run),
+              },
+              !active && !run.pr_url && canPr && !!run.commit_sha && {
+                label: opening ? "Opening pull request…" : "Open pull request", disabled: opening,
+                hint: run.verify === "failed" ? "Its checks fail; the pull request says so" : `Into ${run.base_branch}`,
+                onSelect: openPr,
+              },
+              !active && onRerun && {
+                label: rerunning ? "Starting…" : "Rerun", disabled: rerunning, hint: "The same task from scratch, on a new branch",
+                onSelect: async () => { setRerunning(true); try { await onRerun(run); } finally { setRerunning(false); } },
+              },
+            ]} />
+          <div className="run-facts">
+            <RunBadge state={run.state} />
+            {run.verify && <CheckBadge passed={run.verify === "passed"} rounds={run.verify_attempts} />}
+            {run.branch && <span className="mono run-branch" title={run.commit_sha ?? undefined}>{run.branch}{run.base_branch ? ` → ${run.base_branch}` : ""}</span>}
+            <span className="num">{duration(run, now)}</span>
+            {run.usage ? (
+              <span className="num" title={usageTitle(run)}>
+                ≈${run.usage.cost.toFixed(2)}{run.budget_usd ? ` of $${run.budget_usd.toFixed(2)}` : ""}
+              </span>
+            ) : costUsd != null && <span className="num" title="Estimated by Claude Code">${costUsd.toFixed(3)}</span>}
+            {turnsUsed != null && <span className="num">{turnsUsed}/{run.max_turns} turns</span>}
+            {run.pushed && <span className="run-pushed">pushed</span>}
+            <RunChips run={run} />
+            <button type="button" className="link-button run-details-toggle" aria-expanded={details}
+              onClick={() => setDetails((d) => !d)}>
+              {details ? "Hide details" : "Details"}
             </button>
-          )}
-          {!active && run.pr_url && (
-            <a className="btn btn-sm" href={run.pr_url} target="_blank" rel="noreferrer">
-              Pull request <Icon name="external" size={14} />
-            </a>
-          )}
-          {!active && !run.pr_url && canPr && run.commit_sha && (
-            <button className="btn btn-sm" onClick={openPr} disabled={opening}
-              title={run.verify === "failed" ? "Its checks fail; the pull request says so"
-                : `Push ${run.branch} if needed and open a pull request into ${run.base_branch}`}>
-              {opening ? "Opening…" : "Open PR"}
-            </button>
-          )}
-          {!active && onRerun && (
-            <button className="btn btn-sm" disabled={rerunning}
-              onClick={async () => { setRerunning(true); try { await onRerun(run); } finally { setRerunning(false); } }}
-              title="Run the same task again from scratch, on a new branch from the base">
-              {rerunning ? "Starting…" : "Rerun"}
-            </button>
-          )}
-          {active && (
-            <button className="btn btn-danger btn-sm" onClick={cancel} disabled={cancelling}>
-              <Icon name="stop" size={14} /> {cancelling ? "Cancelling…" : "Cancel"}
-            </button>
-          )}
+          </div>
         </div>
         {run.role === "builder" && run.lead_run_id && (
           <p className="mission-builder-of">
@@ -618,21 +694,35 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
             <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
           </p>
         )}
-        <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }} />
-        {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
-        <AttachmentList items={run.attachments} />
-        <div className="run-meta mono">
-          {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
-          {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}
-          {run.pushed && <span className="pushed">pushed</span>}
-          <span>run {run.id}</span>
-        </div>
+        <AttemptOf run={run} onOpen={onOpen} />
+        {details && (
+          <div className="run-details">
+            {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
+            <AttachmentList items={run.attachments} />
+            <div className="run-meta">
+              {run.commit_sha && <span>Commit <span className="mono" title={run.commit_sha}>{run.commit_sha.slice(0, 10)}</span></span>}
+              {run.usage && run.usage.context > 0 && (
+                <span className="num" title={`Prompt size of the last ${run.usage.model} call`}>
+                  {Math.round(run.usage.context / 1000)}k context
+                </span>
+              )}
+              <RunOrigin run={run} />
+              <span>Run <span className="mono">{run.id}</span></span>
+            </div>
+          </div>
+        )}
+        <PullRequestStatus run={run} onOpen={onOpen} />
+        {!active && <ReviewBar run={run} where="runs" onChange={(r) => { setRun(r); onChange(r); }} />}
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}
-        {!active && run.report && (
+        {!active && run.report && !(run.role === "attempts" && !run.commit_sha) && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
+        {!active && <EvidenceStrip runId={run.id} events={events} />}
         <TeamStrip events={events} active={active} />
         {run.role === "lead" && <MissionPanel run={run} active={active} events={events} onOpen={onOpen} />}
+        {run.role === "attempts" && (
+          <AttemptsPanel group={run} active={active} onOpen={onOpen} onChange={(r) => { setRun(r); onChange(r); }} />
+        )}
         <Timeline events={events} run={run} />
       </header>
       <LogBar prefs={prefs} update={updatePrefs} viewRef={viewRef} headRef={headRef} />
@@ -711,15 +801,17 @@ const STEP_NAME: Record<string, [string, string]> = {
   fast: ["Fast check passes", "Fast check fails"],
   review: ["Reviewed and approved", "Review gate"],
   merge: ["Checks pass after the merge", "Checks fail after the merge: undone"],
+  setup: ["Setup done", "Setup failed"],
 };
 
 function CheckLine({ e }: { e: CheckEvent }) {
   const [open, setOpen] = useState(!e.passed);
   const when = e.phase === "final" ? "after the run" : e.phase === "edit" ? `after editing ${e.file ?? "a file"}`
-    : e.phase === "merge" ? `merging ${e.task ?? "a task"}` : `before finishing, round ${e.attempt ?? 1}`;
+    : e.phase === "merge" ? `merging ${e.task ?? "a task"}` : e.phase === "setup" ? "before the agent started"
+    : `before finishing, round ${e.attempt ?? 1}`;
   const [ok, bad] = STEP_NAME[e.step ?? "checks"] ?? STEP_NAME.checks;
   const result = e.passed ? ok : e.timed_out ? `${bad} (took too long)`
-    : (e.step ?? "checks") === "checks" || e.step === "fast" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
+    : (e.step ?? "checks") === "checks" || e.step === "fast" || e.step === "setup" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
   return (
     <div className={`ev ev-check ${e.passed ? "ev-check-pass" : "ev-check-fail"}`}>
       <button className="ev-check-head" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!e.text}>

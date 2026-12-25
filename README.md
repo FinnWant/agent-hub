@@ -107,25 +107,33 @@ sudo systemctl restart agent-hub
   **Workflows** off, so agent branches can't change GitHub Actions workflows (and keep
   `on: push` workflows in those repositories limited to protected branches). Turn on branch
   protection for `main` in those repositories as a second line of defence. Pushing is off per
-  sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** button, also
-  give it **Pull requests: read and write**.
+  sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** and **Merge**
+  buttons, also give it **Pull requests: read and write**. To follow pull requests (below), add
+  **Commit statuses: read** and **Actions: read** (and **Checks: read**, if your token settings
+  offer it); to take issues, **Issues: read and write**. When GitHub refuses a call, the run panel
+  says which of these is missing.
 
 ### GitHub App (recommended)
 
 With a GitHub App, Kiln holds no long-lived GitHub token. For each clone, push or pull request
-it asks GitHub for a token that works for **that one repository**, with only the permission that
-step needs (read, write, or pull requests), and that **expires within an hour**. Agent pushes
+(and each look at checks or issues) it asks GitHub for a token that works for **that one
+repository**, with only the permission that step needs (read, write, pull requests, contents and
+pull requests to merge one, checks or issues), and that **expires within an hour**. Agent pushes
 and pull requests show as the app's bot, so you can approve them under branch protection.
 
 Put agent repositories in their own GitHub organization (a free one is fine) and install the
 app on **all repositories** of that organization: new repositories are then covered at once, with
 nothing to add, and your other repositories stay out of reach.
 
-1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**. Any name (e.g.
-   `kiln-agent`) and homepage URL; turn **Webhook** off.
-2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**
-   (Metadata: Read-only is added by GitHub). Leave everything else, Workflows and Administration
-   included, at No access. "Only on this account" for where it can be installed.
+1. Create the app **from the organization**, so it can be installed there: the organization's
+   Settings → Developer settings → GitHub Apps → **New GitHub App**. (An app made under your
+   personal settings with "Only on this account" can't be installed on an organization.) Any
+   name (e.g. `kiln-agent`) and homepage URL; turn **Webhook** off.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**;
+   to follow pull requests, **Checks**, **Commit statuses** and **Actions: Read-only**; to take
+   issues, **Issues: Read and write** (Metadata: Read-only is added by GitHub). Leave everything
+   else, Workflows and Administration included, at No access. Each token Kiln asks for carries
+   only the permission of its step. "Only on this account" for where it can be installed.
 3. Create it, note the **App ID**, and under Private keys click **Generate a private key**
    (a `.pem` file downloads).
 4. Install it (the app's page → Install App) on your agent organization, **All repositories**.
@@ -145,6 +153,10 @@ uninstalling the app on GitHub cuts Kiln off at once.
 
 ## Web UI
 
+- **Board:** every sandbox's work on one screen, in columns: Running (with each queue's next
+  tasks), Needs you, Ready for review, Failed and Done (the last 7 days). Filter by sandbox, or
+  leave out what schedules, issues and pull request fixes started; on a phone the columns are
+  tabs. The nav item counts the runs ready for review.
 - **Sandboxes:** host memory, sandbox budget, CPU and disk at a glance, with the reasons a new
   sandbox can't start right now (caps, memory reserve, disk floor). Create (<kbd>N</kbd>),
   start, stop.
@@ -208,6 +220,9 @@ curl -b jar $API/audit
 | `WS /api/runs/{id}/events` | Backlog then live events, batched every 150 ms, as `{"events": [...]}` |
 | `GET /api/sandboxes/{id}/files?path=` | Directory listing or file content (read-only, capped) |
 | `GET /api/runs/{id}/diff` | The run's branch vs its base: per-file counts and the patch |
+| `GET /api/runs/{id}/review` · `POST …/review/comments` · `PATCH`/`DELETE …/review/comments/{cid}` · `PUT …/review/note` | Review: comments on lines of the diff and the general note |
+| `POST /api/runs/{id}/review/send` · `merge` · `discard` · `reopen` | Send comments back to the agent; merge (`method`); discard (`close_pr`); undo a discard |
+| `GET /api/runs/{id}/evidence` · `GET /api/evidence/{id}?thumb=1` | Screenshots the agent took: list, image |
 | `GET /api/sandboxes/{id}/preview` · `POST`/`DELETE …/preview/static` | Preview status; static file server |
 | `POST /api/sandboxes/{id}/measure` · `POST /api/system/prune` | Measure workspace now; clean up disk |
 | `WS /api/events` | Notification events for open windows and the Windows app |
@@ -457,6 +472,39 @@ blue; a scout appears when it's sent and fades once it reports back. Each card s
 what that agent is doing. Click a builder to open its run. It's drawn from the same live event
 streams as the log, so it needs nothing new from the server.
 
+### Model, effort and attempts
+
+**Options** in the run composer chooses the model (Default, Opus, Sonnet, Haiku or Fable) and the
+effort for the run, or for a task you add to the queue. Kiln remembers your last choice for each
+sandbox in this browser. The run page and the run list show them as small chips; when you didn't
+choose a model, the chip shows the one the run used, in a dashed outline.
+
+**Attempts** gives one prompt to several agents at once (up to `ATTEMPTS_MAX`, 4 by default), and you
+keep the best result. You can give each attempt its own model to compare them. The API is
+`POST /api/sandboxes/{id}/attempts` with `prompt`, `count` and optionally `models` (one per
+attempt), `model`, `effort`, limits, `attachments` and `fresh` or `build_on`; a queued task takes
+`attempts` and `models` too.
+
+- The attempts are one run in the list (its role is `attempts`), on branch `agent/<run>`. It holds
+  the sandbox's run slot while they work. Each attempt is a run of its own, in
+  `/workspace/.kiln/wt/<run>` on `agent/<run>`, started from the same point a single run would
+  start from (the latest work or the base branch). Each works like a single agent, with its own
+  checks and report, and doesn't wait for the others.
+- Each attempt gets `ATTEMPT_MEMORY` (512 MB) of the sandbox's memory, so a 1 GB sandbox runs 2 at
+  most. Missions and attempts don't combine, and attempts can't continue an earlier run.
+- When all of them have finished, the run succeeds if any attempt succeeded with changes, and waits
+  for your pick. Its page shows the attempts side by side: model, effort, time, cost, checks,
+  changes and summary, with **View changes** (its diff on the Changes tab) and **Pick this one**.
+  Picking points the run's branch at that attempt's commit and copies its report; the others are
+  discarded and every attempt's worktree is removed. From then on it's a run like any other: you
+  can review it, continue it, push it or open a pull request. **Discard all** keeps none.
+- Cancelling the run, or stopping the sandbox, cancels every attempt. One attempt failing or
+  timing out leaves the others working. After a Kiln restart, attempts still running are followed
+  again, like a mission's builders. A queue waits while attempts wait for your pick, and goes on
+  once you pick or discard.
+- `GET /api/runs/{id}/attempts` returns a group and its attempts;
+  `POST /api/runs/{id}/attempts/{attempt}/pick` and `POST /api/runs/{id}/attempts/discard` decide.
+
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work
@@ -491,6 +539,49 @@ handy for browsing a repository's files before anything has run.
   click counts as consent, whatever the automatic-push setting) and opens a pull request into
   the run's base branch, described from its handoff report. One that's already open for the
   branch is reused.
+- **Review:** a run that finishes with commits is **Ready for review**, on its run panel, in the
+  run list and in the notification. The Changes tab opens on it. From there:
+  - **Merge.** Without a repository, Kiln merges the run's branch into the base branch in
+    `/workspace`: a fast-forward if the base hasn't moved, else a merge commit. Only on a clean
+    working tree; on a conflict nothing changes and the conflicting files are listed. With a
+    GitHub repository, Kiln never pushes the base branch: it opens a pull request if there isn't
+    one and merges it through GitHub (`MERGE_METHOD`, squash by default, or chosen in the
+    dialog), then syncs the sandbox. It merges only when GitHub says the pull request is
+    mergeable and nothing (reviews, required checks, a base that moved on) is outstanding;
+    otherwise it says why and changes nothing. Branch protection is never bypassed. The runs
+    the merged one built on are marked merged too.
+  - **Request changes.** Click a line number (on a phone, tap the line), and another for a
+    range, to comment on it; add one general note if you like. **Send N comments to the agent**
+    continues the run with every comment, its file, lines and the code it points at, in the
+    prompt (queued if a run is going). The comments stay on the diff, marked sent, with a link to
+    the run that took them.
+  - **Discard.** After confirming, new runs don't build on it and Tidy up can delete its
+    branch. If it has an open pull request, closing it is a separate choice in the same dialog.
+    **Reopen** undoes a discard.
+
+  Merges, sends, discards and closed pull requests are in the audit log.
+- **Following pull requests** (Settings → Follow pull requests, on by default): every
+  `PR_POLL_INTERVAL` seconds (120) Kiln reads the pull requests its runs opened. GitHub can't
+  reach Kiln (no public address), so it polls; nothing needs a webhook. A merge or close on
+  GitHub marks the run merged or discarded. When every check run and commit status of the head
+  commit has finished and one failed, the failures (check output, annotations, the end of each
+  failed GitHub Actions job log; capped, redacted, and fenced in the prompt as data from outside)
+  go to a queued fix run. A review that asks for changes, or comments on lines, from someone with
+  write access goes back the same way; several reviews make one fix. The fix continues the latest
+  run of the pull request and its commits are pushed onto the pull request's branch, even with
+  automatic push off, only as a fast-forward: if the branch has commits from elsewhere, Kiln
+  leaves it alone. It then comments on the pull request with the run's summary. At most
+  `PR_MAX_FIXES` (3) fixes per pull request, one at a time; then Kiln notifies you, and the run
+  panel offers **Allow more fixes**. **Check now** on the run panel looks at once.
+- **Issues as tasks** (Settings → Take GitHub issues, off by default): every
+  `ISSUE_POLL_INTERVAL` seconds (300) Kiln lists the repository's open issues with the sandbox's
+  label (`kiln` unless you choose another) and queues a task for each new one, but only when the
+  label was last put on by someone with write access: anyone can open an issue, not label it.
+  The issue's text goes into the prompt fenced as data. Kiln comments on the issue that it's
+  queued; removing the label before the task starts takes it out of the queue. The run starts
+  fresh from the base branch; when it succeeds with commits, Kiln pushes it and opens a pull
+  request with `Closes #<n>` (then follows it like any other), otherwise it comments why not.
+  Removing the label and putting it back queues the issue again.
 - **Queue:** while a run is going, the composer adds tasks to the sandbox's queue; each starts
   when the run before it ends, fresh from the base branch or continuing that run. The queue
   pauses itself when a run doesn't succeed or its checks fail, with the reason, and waits for
@@ -518,6 +609,46 @@ repository, and the agent is told they're information from you, not instructions
 sent with a request are deleted after `UPLOAD_TTL` (24 hours). Every upload, refused ones too, is
 in the audit log with its size and SHA-256.
 
+### Screenshots
+
+The sandbox images include Chromium, and Kiln copies a small command, `kiln-shot`, into each run
+(like `kiln-ask`). The agent uses it, as its `kiln:screenshots` skill says, whenever its change
+affects what a page shows: it starts the app, takes screenshots, opens them with the Read tool
+and fixes what looks wrong.
+
+```bash
+kiln-shot http://localhost:5173/pricing                  # one page, 1280x800
+kiln-shot --phone --full-page http://localhost:5173/      # 390 px wide, the whole page
+kiln-shot --steps - <<'STEPS'                             # a short walkthrough
+open http://localhost:5173/signup
+type "#email" ada@example.com
+click text=Create account
+wait-for .welcome
+shot "After signing up"
+STEPS
+```
+
+Screenshots go to `/workspace/.kiln/evidence/<run id>/` with a note of the page's name, address,
+title and window size, and the command lists the errors the page reported (failed requests,
+console errors). It refuses to start when the sandbox has less than 200 MB of memory free and
+says so, and gives up after `--timeout` (90 s), so it never hangs a run. It drives the browser
+over a pipe, so nothing listens on a port. Chromium runs with `--no-sandbox` because Docker's
+default seccomp profile and the dropped capabilities don't allow the namespaces its own sandbox
+needs; the container is the boundary (the browser only opens the agent's own app).
+
+When a run ends, Kiln collects them (a builder's go to its lead's run): PNG and JPEG only, at most
+8 MB each, the newest 20 per run. Each one is rebuilt from its pixels like an attachment, and the
+note is cleaned of control characters, so a file the sandbox planted can't carry anything else.
+They're stored in `data/evidence` (mode 0600) and served only to you, with the attachments'
+headers. They show as a strip of thumbnails in the run's report and above the diff in Changes
+(click one to step through with ← and →). The report counts them, and a pull request says how
+many are in Kiln; they're never uploaded to GitHub. They're deleted with the run's branch by
+**Tidy up**, with the sandbox, or within an hour once either is gone.
+
+**Ask for screenshots when a change touches the UI** (Settings, off by default): when the run's
+diff touches page or style files (`.tsx`, `.vue`, `.html`, `.css`, templates…) and the agent
+took no screenshots, it is sent back once to take them before it finishes.
+
 ### Search and housekeeping
 
 - **Search** (sidebar, or Ctrl+K / ⌘K anywhere outside the terminal) finds runs in every sandbox
@@ -527,14 +658,98 @@ in the audit log with its size and SHA-256.
   line. Pinned runs stay at the top of the list. Archived runs leave the list (**Archived (n)**
   shows them) and new runs no longer build on them.
 - **Tidy up** (Runs tab) shows what it would do, in groups you choose, before doing anything:
-  delete branches whose work is in the base branch (and their checkpoints); remove builder
-  worktrees and scratch directories of finished runs; archive runs older than
-  `TIDY_ARCHIVE_DAYS` (30); and, off by default, delete the unmerged branches of runs you
-  archived. It never touches a run that's going or its mission, a pinned run, the run new work
+  delete branches whose work is in the base branch or was merged through Review (and their
+  checkpoints); remove builder worktrees and scratch directories of finished runs; archive runs
+  older than `TIDY_ARCHIVE_DAYS` (30); and, off by default, delete the unmerged branches of runs
+  you archived or discarded. It never touches a run that's going or its mission, a pinned run, the run new work
   builds on, the newest run, the branch checked out in `/workspace`, or the base branch. A run
   whose branch was removed can't be continued or diffed any more. Every `HOUSEKEEPING_INTERVAL`
   (an hour) Kiln expires unsent attachments and removes leftover worktrees and scratch
   directories on its own; branches are only removed when you ask.
+
+### kiln.toml: setup and checks from the repository
+
+Instead of typing the checks and quality gates into each sandbox's Settings, a repository can
+describe them in `kiln.toml` at its root, along with a **setup** command that Kiln runs before
+the agent, so agents don't spend their first turns installing dependencies:
+
+```toml
+version = 1                       # optional; the only version so far
+
+[setup]
+# Run in /workspace, as the sandbox user, before the agent starts. Only when it's due: the
+# first time, then whenever the command, a watched file (at the run's start) or the container
+# changes. A failure fails the run before the agent starts, with the end of the output.
+run = "npm ci"
+watch = ["package-lock.json"]     # default: whichever usual lockfiles exist
+timeout = 900                     # seconds, at most 3600
+
+[checks]
+run = "npm test && npm run lint"  # the Checks setting
+fast = "npx eslint {file}"        # after each edit; {file} is the edited file
+protected = ["migrations/**"]     # added to the protected files
+coverage = { run = "npx vitest run --coverage --coverage.reporter=cobertura", file = "coverage/cobertura-coverage.xml", floor = 80 }
+```
+
+- **Read from the base branch only**, when a run prepares (after the base branch is brought up
+  to date) and on **Reload** in Settings. With a remote, Kiln reads the copy of the remote's base
+  branch it keeps on the host, so a change takes effect once it's merged there; without one, the
+  sandbox's base branch. Never from a run's branch: an agent can't change the commands Kiln runs
+  until you merge its work.
+- **Your settings win.** A value set in the sandbox's Settings beats kiln.toml; clear it to use
+  the file's. Settings shows each value in force and where it comes from. Protected patterns add
+  up, and once the repository has a kiln.toml, the file itself is protected, so an agent can't
+  quietly weaken its own checks. You can still change it in the terminal or by merging.
+- **Unknown keys** are shown as warnings and ignored. A value of the wrong kind is an error that
+  names the key; a file with an error is ignored as a whole (and the run log says so). There's no
+  preview start command yet, so `[preview]` is ignored.
+- **Setup runs inside the sandbox, never on the host**, with the sandbox's limits and network:
+  the public internet (package registries), not your LAN, Tailscale or the host. It has no GitHub
+  or Claude credentials. Its output goes into the run log, and the last setup's output is in
+  Settings, with **Run setup now**, **Mark as done** (after running it yourself in the terminal)
+  and **Run again next time**. Missions' builders share the lead's `/workspace`, so only the lead
+  sets up.
+
+Kiln's own repository has a [`kiln.toml`](kiln.toml) as an example.
+
+### Automations: schedules, suggestions, playbooks
+
+The **Automations** page in the sidebar has three tabs. Everything you change there goes to the
+audit log.
+
+- **Playbooks** are reusable prompts, shared by every sandbox: a name, a one-line description, a
+  prompt with an optional `{input}` that you fill in each time, report sections the agent ends
+  its summary with, and defaults for the run (single agent or mission, model, effort, time
+  limit, turns, fresh or building on the latest work). Pick one in a sandbox's run composer to
+  fill in the prompt and the options; the run records the playbook and shows its name. Kiln
+  seeds a few built-in playbooks once; delete the ones you don't want and **Restore built-ins**
+  brings them back. A playbook a schedule uses can't be deleted.
+- **Schedules** queue a prompt or a playbook in a sandbox on a five-field cron expression
+  (`*`, ranges, lists, steps, month and day names, and `@daily`-style shortcuts) in a time zone
+  you choose (the server's own by default). When both the day of the month and the day of the
+  week are restricted, either one matching is enough, as in cron. A time the clocks skip (02:30
+  on the night they go forward) runs at the first minute after the change; a time the clocks
+  repeat runs once. The editor describes the schedule in words and shows the next few times. A
+  schedule never piles up: if its previous task is still queued or running, that time is
+  skipped and the schedule says so. If Kiln was down at a scheduled time, it runs the task once
+  when it's back, however many times were missed, and the schedule says that too. **Run now**,
+  the on/off switch, **Edit** and **Delete** are on each schedule.
+- **Suggestions** are tasks Kiln finds worth doing in a sandbox (**Find tasks**, also on each
+  sandbox's page, or once a week if you turn it on): `TODO`, `FIXME`, `XXX` and `HACK` notes in
+  the repository's tracked files, checks that failed in the last run, and failed runs nobody
+  followed up. **Ask an agent for ideas** queues a read-only run of the built-in "Find tasks
+  worth doing" playbook and turns the tasks it proposes into cards. Each card has the prompt it
+  would queue; text quoted from the repository or a run is fenced in it as data, not
+  instructions. **Queue it** adds the task to the sandbox's queue; **Dismiss** hides it, and a
+  dismissed or queued suggestion doesn't come back unless what it's about changes.
+
+The API: `GET/POST /api/playbooks`, `PUT/DELETE /api/playbooks/{id}`,
+`POST /api/playbooks/restore`; `GET/POST /api/schedules`, `PUT/PATCH/DELETE
+/api/schedules/{id}`, `POST /api/schedules/{id}/run`, `GET /api/schedules/preview?cron=&tz=`,
+`GET /api/timezones`; `GET/PATCH /api/sandboxes/{id}/suggestions`, `POST
+/api/sandboxes/{id}/suggestions/scan`, `.../ask` and `.../restore`, and `POST
+/api/suggestions/{id}/queue` and `.../dismiss`. `POST /api/sandboxes/{id}/runs` and
+`.../queue` take a `playbook_id`.
 
 ## Previews
 
@@ -646,4 +861,4 @@ sudo bash deploy/security-audit.sh   # read-only snapshot: firewall, open ports,
 6. Hardening — Claude gateway, per-sandbox networks, host-side diff, disk guard, root-owned
    install, session revocation, host check *(current)*
 
-**Later:** gVisor, egress domain allowlist, multiple runners, run templates, scheduled runs.
+**Later:** gVisor, egress domain allowlist, multiple runners.

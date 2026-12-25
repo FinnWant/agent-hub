@@ -5,10 +5,11 @@ plan again on the server, so it only ever removes what the plan would show at th
 
 What it can remove, by group:
 
-  merged    branches (agent/<run>) whose work is already in the base branch, and the run's
-            checkpoints. Nothing is lost: the commits are in the base branch.
-  archived  branches of runs you archived that are *not* merged. Their changes are gone after
-            this, unless they were pushed or a pull request has them.
+  merged    branches (agent/<run>) whose work is already in the base branch (or was merged
+            through its pull request), and the run's checkpoints. Nothing is lost: the work is in
+            the base branch.
+  archived  branches of runs you archived or discarded that are *not* merged. Their changes are
+            gone after this, unless they were pushed or a pull request has them.
   leftovers builder worktrees and run scratch directories of runs that have ended.
   old       archive (hide) finished runs older than TIDY_ARCHIVE_DAYS. Nothing is deleted.
 
@@ -186,9 +187,13 @@ class Housekeeping:
                 item = {"run": r.id, "branch": r.branch, "title": r.title or default_title(r.prompt)}
                 if info["merged"]:
                     groups["merged"].append({**item, "what": f"Delete {r.branch} (its work is in {base})"})
-                elif r.archived or (r.lead_run_id and by_id.get(r.lead_run_id) and by_id[r.lead_run_id].archived):
+                elif r.review == "merged":
+                    groups["merged"].append({**item, "what": f"Delete {r.branch} (merged through its pull request)"})
+                elif r.archived or r.review == "discarded" or (
+                        r.lead_run_id and by_id.get(r.lead_run_id) and by_id[r.lead_run_id].archived):
                     kept = " (pushed to GitHub)" if r.pushed else " (a pull request has it)" if r.pr_url else ""
-                    groups["archived"].append({**item, "what": f"Delete {r.branch}: archived and not merged{kept}"})
+                    why = "discarded" if r.review == "discarded" and not r.archived else "archived and not merged"
+                    groups["archived"].append({**item, "what": f"Delete {r.branch}: {why}{kept}"})
             for rid in sorted(scan["worktrees"]):
                 if rid not in keep and not (by_id.get(rid) and by_id[rid].active):
                     groups["leftovers"].append({"run": rid, "kind": "worktree",
@@ -231,6 +236,7 @@ class Housekeeping:
                         if run:
                             self.db.update_run(run, tidied_at=now)
                             self.db.delete_checkpoints(run.id)
+                            self.m.evidence.delete_for_run(run.id)
                         done[g] += 1
             if "leftovers" in groups:
                 done["leftovers"] = len(leftovers) if "DONE" in r.output else 0

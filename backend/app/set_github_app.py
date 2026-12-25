@@ -41,15 +41,18 @@ def check(app_id: str, key_b64: str) -> str:
     config.settings = dataclasses.replace(config.settings, github_app_id=app_id, github_app_key=key_b64)
     info = github_auth.app_info()
     perms = info.get("permissions") or {}
-    missing = [f"{name}: {want}" for name, want in (("contents", "write"), ("pull_requests", "write"))
-               if perms.get(name) not in (want,)]
-    extra = sorted(p for p in perms if p not in ("contents", "pull_requests", "metadata"))
+    ok = {"read": ("read", "write"), "write": ("write",)}
+    missing = [f"{name}: {want}" for name, want in github_auth.APP_PERMISSIONS.items()
+               if perms.get(name) not in ok[want]]
+    extra = sorted(p for p in perms if p not in (*github_auth.APP_PERMISSIONS, "metadata"))
     line = f"GitHub knows this app as {info.get('name')!r} (https://github.com/apps/{info.get('slug')})."
     if missing:
-        line += f"\nIt's missing permissions Kiln needs: {', '.join(missing)}."
+        line += (f"\nIt's missing permissions Kiln needs: {', '.join(missing)}. Clones, pushes and pull requests "
+                 "need contents and pull requests; following pull requests needs checks, statuses and actions; "
+                 "taking issues needs issues.")
     if extra:
         line += (f"\nIt also has permissions Kiln never uses: {', '.join(extra)}. Consider removing them in the "
-                 "app's settings; Kiln asks for contents and pull requests only, but fewer is safer.")
+                 "app's settings; fewer is safer.")
     return line
 
 

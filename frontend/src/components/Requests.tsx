@@ -79,7 +79,7 @@ export function RequestCard({ req, onDone, showSandbox = false }: {
       <div className="request-head">
         <span className="request-kind">{KIND_LABEL[req.kind]}</span>
         {showSandbox && req.sandbox_name && (
-          <a className="mono request-where" href={`/sandboxes/${req.sandbox_id}/runs?run=${encodeURIComponent(req.run_id)}`}
+          <a className="request-where" href={`/sandboxes/${req.sandbox_id}/runs?run=${encodeURIComponent(req.run_id)}`}
             title="Open the run">{req.sandbox_name}</a>
         )}
         <span className="muted request-when">
@@ -142,7 +142,7 @@ export function RequestCard({ req, onDone, showSandbox = false }: {
         <div className="request-actions">
           <label className="request-amount">
             <span>$</span>
-            <input className="input mono" type="number" min={0.01} step={0.5} value={amount}
+            <input className="input num" type="number" min={0.01} step={0.5} value={amount}
               onChange={(e) => setAmount(e.target.value ? Number(e.target.value) : "")} aria-label="Extend by (USD)" />
           </label>
           <button className="btn btn-danger" disabled={busy} onClick={() => send({ choice: "stop" })}>Stop the run</button>

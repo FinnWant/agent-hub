@@ -4,9 +4,14 @@ import { match, navigate, usePath, useLinkInterception } from "./lib/router";
 import { Icon, ToastProvider } from "./components/ui";
 import Login from "./pages/Login";
 import Home from "./pages/Home";
+import Work from "./pages/Work";
+import HealthStrip from "./components/HealthStrip";
 import SandboxDetail from "./pages/SandboxDetail";
 import Audit from "./pages/Audit";
-import { NeedsYou, usePendingRequests } from "./components/Requests";
+import Board from "./pages/Board";
+import HomeNavCount from "./components/HomeNavCount";
+import Automations from "./pages/Automations";
+import { NeedsYou } from "./components/Requests";
 import SidebarActivity from "./components/SidebarActivity";
 import NotificationsDialog, { useHubEvents } from "./components/Notifications";
 import { installExternalLinkHandler, registerServiceWorker } from "./lib/notifications";
@@ -18,16 +23,6 @@ installExternalLinkHandler();
 function HubEvents() {
   useHubEvents();
   return null;
-}
-
-function NeedsYouLink({ current }: { current: boolean }) {
-  const { items } = usePendingRequests();
-  return (
-    <a href="/needs-you" className="nav-item" aria-current={current ? "page" : undefined}>
-      <Icon name="inbox" /> <span className="nav-label">Needs you</span>
-      {items.length > 0 && <span className="count count-attention" aria-label={`${items.length} waiting`}>{items.length}</span>}
-    </a>
-  );
 }
 
 type AuthState = "checking" | "in" | "out" | "unconfigured";
@@ -79,22 +74,27 @@ export default function App() {
             <Icon name="search" /> <span className="nav-label">Search</span>
             <span className="nav-kbd hide-sm" aria-hidden>{SEARCH_KEY}</span>
           </button>
-          <a href="/" className="nav-item" aria-current={route.name === "home" || route.name === "sandbox" ? "page" : undefined}>
-            <Icon name="box" /> <span className="nav-label">Sandboxes</span>
-          </a>
-          <NeedsYouLink current={route.name === "needsYou"} />
-          <a href="/audit" className="nav-item" aria-current={route.name === "audit" ? "page" : undefined}>
-            <Icon name="list" /> <span className="nav-label">Audit log</span>
-          </a>
+          <div className="nav-main">
+            <a href="/" className="nav-item" aria-current={route.name === "work" || route.name === "needsYou" ? "page" : undefined}>
+              <Icon name="inbox" /> <span className="nav-label">Home</span>
+              <HomeNavCount />
+            </a>
+            <a href="/board" className="nav-item" aria-current={route.name === "board" ? "page" : undefined}>
+              <Icon name="board" /> <span className="nav-label">Board</span>
+            </a>
+            <a href="/sandboxes" className="nav-item" aria-current={route.name === "home" || route.name === "sandbox" ? "page" : undefined}>
+              <Icon name="box" /> <span className="nav-label">Sandboxes</span>
+            </a>
+            <a href="/automations" className="nav-item" aria-current={route.name === "automations" ? "page" : undefined}>
+              <Icon name="clock" /> <span className="nav-label">Automations</span>
+            </a>
+            <a href="/audit" className="nav-item" aria-current={route.name === "audit" ? "page" : undefined}>
+              <Icon name="list" /> <span className="nav-label"><span className="hide-sm">Audit log</span><span className="show-sm">Audit</span></span>
+            </a>
+          </div>
           <SidebarActivity currentSandbox={route.name === "sandbox" ? route.id : null} />
           <div className="sidebar-foot">
-            {health && (
-              <div className="host-mini muted" style={{ fontSize: 11 }}>
-                {health.demo ? "Demo mode · simulated Docker" : health.docker ? "Docker connected" : "Docker unreachable"}
-                <br />
-                <span className="mono">v{health.version}</span>
-              </div>
-            )}
+            <HealthStrip health={health} />
             <button className="btn btn-ghost btn-sm" onClick={() => setNotifOpen(true)} style={{ justifyContent: "flex-start" }}
               aria-label="Notifications">
               <Icon name="bell" /> <span className="hide-sm">Notifications</span>
@@ -105,15 +105,18 @@ export default function App() {
           </div>
         </nav>
         <main className="main" id="main">
+          {route.name === "work" && <Work />}
           {route.name === "home" && <Home />}
           {route.name === "sandbox" && <SandboxDetail id={route.id} tab={route.tab} />}
           {route.name === "audit" && <Audit />}
           {route.name === "needsYou" && <NeedsYou />}
+          {route.name === "board" && <Board />}
+          {route.name === "automations" && <Automations tab={route.tab} />}
           {route.name === "notFound" && (
             <div className="page">
               <div className="empty">
                 <h2>Nothing here</h2>
-                <a className="btn" href="/">Back to sandboxes</a>
+                <a className="btn" href="/">Back to Home</a>
               </div>
             </div>
           )}

@@ -1,0 +1,355 @@
+/* Review of a finished run: the review bar, its dialogs, and comments in the diff. */
+
+.review-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--bg-active);
+  color: var(--text-secondary);
+}
+
+.review-tag-ready {
+  background: var(--status-review-subtle);
+  color: var(--status-review);
+}
+
+.review-tag-changes {
+  background: var(--status-warning-subtle);
+  color: var(--status-warning);
+}
+
+.review-tag-merged {
+  background: var(--status-success-subtle);
+  color: var(--status-success);
+}
+
+.review-tag-discarded {
+  color: var(--text-tertiary);
+}
+
+.run-item-meta .review-tag {
+  height: 16px;
+  margin-right: var(--space-1-5);
+  padding: 0 var(--space-1-5);
+  vertical-align: 1px;
+}
+
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--sheen), var(--bg-raised);
+  box-shadow: var(--highlight);
+  font-size: var(--text-base);
+}
+
+.changes > .review-bar {
+  margin-top: 0;
+}
+
+.review-bar-ready {
+  border-color: rgb(111 160 255 / 0.28);
+}
+
+.review-bar-done {
+  background: var(--bg-surface);
+}
+
+.review-bar-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.review-bar-text a {
+  color: var(--text-primary);
+}
+
+.review-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.review-bar-actions:empty {
+  display: none;
+}
+
+.review-discard:hover {
+  color: var(--status-danger);
+}
+
+.review-methods {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 0;
+}
+
+.review-methods legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}
+
+.review-method {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.review-method input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.review-error {
+  margin-top: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.review-close-pr {
+  margin: 0;
+}
+
+/* Line numbers are buttons: pick a line (and another, for a range) to comment on it. */
+.kiln-diff .diff-line-btn {
+  display: block;
+  width: 100%;
+  min-height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.kiln-diff .diff-line-btn:hover {
+  color: var(--text-primary);
+  background: var(--status-review-subtle);
+}
+
+.kiln-diff .diff-line-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-inset);
+}
+
+.kiln-diff .diff-line-btn.has-comments {
+  color: var(--status-review);
+  font-weight: 600;
+}
+
+.kiln-diff .diff-widget-content {
+  padding: 0;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.review-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+
+.review-thread:empty {
+  display: none;
+}
+
+.review-comment {
+  max-width: 760px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--status-review);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.review-comment.is-sent {
+  border-left-color: var(--status-idle);
+  background: var(--bg-surface);
+}
+
+.review-comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.review-comment-where {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.review-comment-state {
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--status-review-subtle);
+  color: var(--status-review);
+}
+
+.review-comment-state.is-sent {
+  background: var(--bg-active);
+  color: var(--text-tertiary);
+}
+
+.review-comment-tools {
+  display: flex;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.review-comment-body {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-base);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.review-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 760px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgb(168 139 250 / 0.45);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.review-form-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.review-form-input {
+  min-height: 72px;
+  resize: vertical;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+}
+
+.review-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.review-form-keys {
+  margin-right: auto;
+  font-size: var(--text-xs);
+}
+
+.review-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.review-note .review-comment,
+.review-note .review-form {
+  max-width: none;
+}
+
+.review-note-add {
+  align-self: flex-start;
+}
+
+.review-loose {
+  padding: var(--space-2) 0 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.changes > .review-loose {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.review-loose-title {
+  margin: 0;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.review-send-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+@media (hover: none) {
+  .review-form-keys {
+    display: none;
+  }
+}
+
+/* Phones: 44px targets for the actions, and taller diff lines to tap. */
+@media (max-width: 760px) {
+  .review-bar {
+    padding: var(--space-3);
+  }
+
+  .review-bar-actions {
+    width: 100%;
+  }
+
+  .review-bar-actions .btn,
+  .review-form-foot .btn,
+  .review-comment-tools .btn,
+  .review-note-add,
+  .review-send-foot .btn {
+    min-height: 44px;
+  }
+
+  .review-bar-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .review-send-foot .btn {
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .kiln-diff.is-commentable .diff-line > td {
+    height: 32px;
+    vertical-align: middle;
+  }
+
+  .kiln-diff.is-commentable .diff-code {
+    cursor: pointer;
+  }
+}

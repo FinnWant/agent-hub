@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { PageBack } from "../components/BackLink";
 import { api, type Account, type Sandbox, type SystemInfo } from "../lib/api";
 import { ago, bytes, clock, gib, repoLabel } from "../lib/format";
-import { navigate, useTitle } from "../lib/router";
+import { navigate, useQuery, useTitle, withQuery } from "../lib/router";
 import { usePoll } from "../lib/usePoll";
 import { Dialog, Icon, Kbd, StatusDot, useToast } from "../components/ui";
 import NewSandboxDialog from "../components/NewSandboxDialog";
@@ -11,7 +11,12 @@ export default function Home() {
   useTitle("Sandboxes");
   const system = usePoll(api.system, 5000);
   const list = usePoll(api.sandboxes, 5000);
-  const [creating, setCreating] = useState(false);
+  const query = useQuery();
+  const [creating, setCreatingState] = useState(() => query.get("new") === "1");
+  const setCreating = (open: boolean) => {
+    setCreatingState(open);
+    if (!open && query.get("new")) navigate(withQuery({ new: null }), true);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -236,7 +241,7 @@ function CleanUp() {
   };
   return (
     <>
-      <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto", height: 22 }} onClick={() => setConfirming(true)}>
+      <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setConfirming(true)}>
         Clean up
       </button>
       {confirming && (
@@ -341,12 +346,12 @@ function SandboxList({
             <div className="row-actions">
               {sb.state === "running" ? (
                 <>
-                  <a className="btn btn-sm" href={`/sandboxes/${sb.id}`} title="Open terminal">
+                  <a className="btn btn-sm" href={`/sandboxes/${sb.id}/terminal`} title="Open the terminal">
                     <Icon name="terminal" /> <span className="hide-sm">Terminal</span>
                   </a>
-                  <button className="btn btn-sm btn-icon btn-ghost" title="Stop" aria-label={`Stop ${sb.name}`}
-                    disabled={busy === sb.id} onClick={() => act(sb, "stop")}>
-                    <Icon name="stop" />
+                  <button className="btn btn-sm btn-ghost" title="Stop the sandbox; its workspace is kept"
+                    aria-label={`Stop ${sb.name}`} disabled={busy === sb.id} onClick={() => act(sb, "stop")}>
+                    <Icon name="stop" /> <span className="hide-sm">Stop</span>
                   </button>
                 </>
               ) : sb.state === "stopped" || sb.state === "error" ? (

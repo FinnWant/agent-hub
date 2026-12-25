@@ -1,0 +1,401 @@
+/* App shell: sidebar navigation, the server health strip, and the phone's bottom tab bar. */
+.nav-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.show-sm {
+  display: none;
+}
+
+/* Things that wait on the owner: a status colour, not the action colour. */
+.nav-item .count-attention {
+  background: var(--status-warning-subtle);
+  color: var(--status-warning);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.health:hover {
+  border-color: var(--border-strong);
+}
+
+.health-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-0-5);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.health-running {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.health-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-success);
+}
+
+.health-problem .health-dot {
+  background: var(--status-warning);
+}
+
+.health-problem .health-head > span:nth-child(2) {
+  color: var(--status-warning);
+}
+
+.health-row {
+  display: grid;
+  grid-template-columns: 48px minmax(16px, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.health-track {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay);
+  overflow: hidden;
+}
+
+.health-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--slate-300);
+}
+
+.health-fill-warn {
+  background: var(--status-warning);
+}
+
+.health-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Phone: brand and tools across the top, the five places as labelled tabs along the bottom,
+   where a thumb reaches them. */
+@media (max-width: 760px) {
+  .show-sm {
+    display: inline;
+  }
+
+  .shell {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+
+  .sidebar .nav-search {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-left: auto;
+    padding: 0;
+    align-items: center;
+  }
+
+  .sidebar .nav-search .nav-label {
+    display: none;
+  }
+
+  .sidebar-foot {
+    margin-left: 0;
+  }
+
+  .health {
+    display: none;
+  }
+
+  .nav-main {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 50;
+    flex-direction: row;
+    gap: 0;
+    padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) max(var(--space-1), env(safe-area-inset-bottom))
+      max(var(--space-2), env(safe-area-inset-left));
+    background: var(--bg-canvas);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .nav-main .nav-item {
+    height: 50px;
+    border-radius: var(--radius-md);
+  }
+
+  .nav-main .nav-item[aria-current="page"] {
+    background: none;
+    color: var(--text-primary);
+  }
+
+  .nav-main .nav-item:not([aria-current="page"]) {
+    color: var(--text-tertiary);
+  }
+
+  .nav-main .nav-label {
+    overflow: visible;
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .sidebar .nav-main .nav-item .count-attention {
+    background: var(--status-warning);
+    color: var(--text-on-accent);
+  }
+}
+
+/* Settings: one card per group, one line per setting, longer help behind (i), and an inline
+   Saving / Saved note in place of Save buttons and toasts. */
+.settings-page {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 720px);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav a {
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.settings-nav a:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--space-4);
+  padding: var(--space-1) 0;
+  scroll-margin-top: var(--space-4);
+}
+
+.settings-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-2);
+}
+
+.settings-group-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.settings-group-head p {
+  margin: 2px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-group-head + .setting {
+  border-top: 0;
+}
+
+.setting-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.setting-line {
+  margin: 2px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.setting-body,
+.setting-state {
+  grid-column: 1 / -1;
+}
+
+.setting-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.setting-row > .input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.setting-source {
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.save-state-ok {
+  color: var(--status-success);
+}
+
+.save-state-error {
+  color: var(--status-danger);
+}
+
+.info {
+  position: relative;
+  display: inline-flex;
+}
+
+.info-button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.info-button:hover,
+.info-button[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.info-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -8px;
+  z-index: 30;
+  width: min(360px, 80vw);
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-overlay);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+@media (pointer: coarse) {
+  .info-button {
+    width: 44px;
+    height: 44px;
+    margin: -10px;
+  }
+}
+
+@media (max-width: 960px) {
+  .settings-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .settings-nav a {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 760px) {
+  .setting {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .info-pop {
+    position: fixed;
+    top: auto;
+    bottom: 72px;
+    left: var(--space-4);
+    right: var(--space-4);
+    width: auto;
+  }
+}
+
+.rc-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.settings-kv {
+  padding: var(--space-2) var(--space-5) var(--space-4);
+}
+
+.settings-anchor {
+  scroll-margin-top: var(--space-4);
+}
+
+.setting .gh-issues {
+  margin: 0;
+}

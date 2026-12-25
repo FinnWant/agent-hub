@@ -1,0 +1,234 @@
+/* kiln.toml and setup cards on the Settings tab */
+.rc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.rc-filename {
+  margin-left: var(--space-1);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.rc-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.checks-setting .rc-status {
+  margin: 0;
+}
+
+.rc-stale {
+  color: var(--status-warning);
+}
+
+.rc-warnings {
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+}
+
+.rc-subhead {
+  display: block;
+  margin-bottom: var(--space-2);
+}
+
+.rc-values {
+  display: grid;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.rc-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.rc-row + .rc-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rc-row dt {
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  padding-top: 2px;
+}
+
+.rc-row dd {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.rc-cmd {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rc-block {
+  display: block;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+}
+
+.rc-source {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: 1px;
+  color: var(--text-tertiary);
+}
+
+.rc-source-file {
+  border-color: transparent;
+  background: var(--status-info-subtle);
+  color: var(--status-info);
+}
+
+.rc-source-sandbox {
+  border-color: transparent;
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.rc-source-default {
+  color: var(--text-secondary);
+}
+
+.rc-extra {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+}
+
+.rc-override {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1-5);
+}
+
+.rc-patterns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-tag {
+  margin: 0 var(--space-1) var(--space-1) 0;
+}
+
+.rc-file summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-xs);
+}
+
+/* .btn and .btn-ghost set their own box-shadow, which would hide the global focus ring */
+.rc-card .btn:focus-visible,
+.rc-card .link-button:focus-visible,
+.rc-file summary:focus-visible,
+.rc-output pre:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.rc-file pre,
+.rc-output pre {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  max-height: 320px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rc-setup-state.is-running {
+  color: var(--status-info);
+}
+
+.rc-setup-state.is-failed {
+  color: var(--status-danger);
+}
+
+.rc-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: rc-spin 0.8s linear infinite;
+}
+
+@keyframes rc-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-spinner { animation: none; }
+}
+
+.rc-actions {
+  flex-wrap: wrap;
+}
+
+.rc-note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+  .rc-head {
+    flex-direction: column;
+  }
+
+  .rc-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .rc-btn,
+  .rc-btn.btn-sm {
+    min-height: 44px;
+  }
+
+  .rc-actions .rc-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .rc-file summary {
+    padding: var(--space-3) 0;
+  }
+}

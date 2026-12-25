@@ -81,7 +81,7 @@ class Settings:
     # Docker: the agenthub user's rootless daemon.
     docker_host: str = os.getenv("DOCKER_HOST", "")
     network_name: str = os.getenv("SANDBOX_NETWORK", "agent-sandboxes")
-    image_version: str = os.getenv("IMAGE_VERSION", "3")
+    image_version: str = os.getenv("IMAGE_VERSION", "4")
     container_runtime: str = os.getenv("CONTAINER_RUNTIME", "")
 
     # Auth. Everything stays locked until both are set (python -m app.set_password).
@@ -169,9 +169,19 @@ class Settings:
     run_max_attachments: int = _int("RUN_MAX_ATTACHMENTS", 10)
     tidy_archive_days: int = _int("TIDY_ARCHIVE_DAYS", 30)          # Tidy up offers to archive older runs
     housekeeping_interval: int = _int("HOUSEKEEPING_INTERVAL", 60 * 60)  # seconds; 0: no background pass
+    background_jobs: bool = _bool("BACKGROUND_JOBS", True)  # schedules, following PRs, taking issues
+    # Following pull requests: how often (seconds) their state, checks and reviews are read, and how
+    # many fixes Kiln queues for one pull request before it leaves it to you.
+    pr_poll_interval: int = _int("PR_POLL_INTERVAL", 120)
+    pr_max_fixes: int = _int("PR_MAX_FIXES", 3)
+    issue_poll_interval: int = _int("ISSUE_POLL_INTERVAL", 300)  # seconds, for sandboxes that take issues
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)
+    # Attempts: agents given the same prompt at once, in one sandbox. Each gets a share of the
+    # sandbox's memory, so a sandbox fits memory // attempt_memory of them.
+    attempts_max: int = _int("ATTEMPTS_MAX", 4)
+    attempt_memory: int = _size("ATTEMPT_MEMORY", "512m")
     # "gateway" (default): agents get a per-run key, the token stays in the Claude gateway.
     # "direct": the token itself goes into the sandbox (only if the gateway doesn't work for you).
     claude_token_mode: str = os.getenv("CLAUDE_TOKEN_MODE", "gateway")
@@ -192,6 +202,8 @@ class Settings:
     # GITHUB_APP_KEY is the app's private key, base64 of the .pem, on one line.
     github_app_id: str = os.getenv("GITHUB_APP_ID", "")
     github_app_key: str = os.getenv("GITHUB_APP_KEY", "")
+    # How Merge merges a run's pull request on GitHub: squash, merge or rebase.
+    merge_method: str = os.getenv("MERGE_METHOD", "squash")
 
     # Built web UI (frontend/dist); served at / when present.
     frontend_dir: Path = Path(os.getenv("FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend" / "dist")))

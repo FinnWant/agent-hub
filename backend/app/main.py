@@ -33,6 +33,8 @@ from .sandboxes import InvalidTransition, SandboxError, SandboxService
 from .templates import TEMPLATES
 from .terminal import TerminalSession
 from .workspace import default_workspace
+from .deps import Admin, Runs, Svc
+from .routes import ROUTERS
 
 log = logging.getLogger("agent_hub")
 
@@ -62,6 +64,9 @@ async def lifespan(app: FastAPI):
     svc.on_problem = notifier.sandbox_problem
     app.state.runs.on_finished = notifier.run_finished
     app.state.runs.owner.notify = notifier.publish
+    from .github_follow import install as follow_github
+
+    follow_github(app.state.runs)
     svc.reconcile_on_startup()
     # Agents still running in their sandboxes are followed again; their gateway keys stay valid.
     resumable = await asyncio.to_thread(app.state.runs.reconcile_on_startup)
@@ -88,7 +93,10 @@ async def lifespan(app: FastAPI):
     lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
     every = config.settings.housekeeping_interval
     tidy = asyncio.create_task(app.state.runs.housekeeping.run_forever(every)) if every > 0 else None
+    if config.settings.background_jobs:
+        app.state.runs.jobs.start()
     yield
+    await app.state.runs.jobs.stop()
     for t in (task, lanes, tidy):
         if t:
             t.cancel()
@@ -108,7 +116,6 @@ def seed_demo(svc: SandboxService) -> None:
 
 app = FastAPI(title="Kiln", version=__version__, lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
-Admin = Annotated[None, Depends(auth.require_admin)]
 
 # xterm.js and React set inline styles; everything else is same-origin only.
 # ipc: / http://ipc.localhost let the Windows app's bridge (Tauri) talk to its shell; browsers
@@ -137,6 +144,8 @@ class HostCheck:
 
 
 app.add_middleware(HostCheck)
+for _router in ROUTERS:
+    app.include_router(_router)
 
 
 @app.middleware("http")
@@ -154,18 +163,6 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-def service(request: Request) -> SandboxService:
-    return request.app.state.service
-
-
-Svc = Annotated[SandboxService, Depends(service)]
-
-
-def run_manager(request: Request) -> RunManager:
-    return request.app.state.runs
-
-
-Runs = Annotated[RunManager, Depends(run_manager)]
 
 
 @app.exception_handler(SandboxError)
@@ -351,6 +348,7 @@ class QualitySettings(BaseModel):
     coverage_cmd: str | None = Field(default=None, max_length=1000)
     coverage_file: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$")
     coverage_floor: int | None = Field(default=None, ge=0, le=100)
+    screenshots: bool | None = None  # ask for screenshots when a change touches the UI
 
 
 class SandboxSettings(BaseModel):
@@ -363,16 +361,24 @@ class SandboxSettings(BaseModel):
     account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
     quality: QualitySettings | None = None    # quality gates, from the next run
     team: bool | None = None                  # runs are a lead with helpers, from the next run
+    follow_prs: bool | None = None            # failing checks and reviews on its pull requests go to an agent
+    take_issues: bool | None = None           # GitHub issues with the label become queued tasks
+    issue_label: str | None = Field(default=None, max_length=50)  # "" goes back to the default
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
 def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Request, svc: Svc,
                    runs: Runs) -> dict:
+    if body.issue_label is not None:
+        from .issues import set_label
+
+        set_label(svc.db, svc.get(sandbox_id), body.issue_label, auth.client_ip(request))
     sb = svc.update_settings(sandbox_id, auth.client_ip(request), allow_push=body.allow_push,
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
                              approval_rules=body.approval_rules, base_branch=body.base_branch,
                              account=body.account,
-                             quality=body.quality.model_dump() if body.quality else None, team=body.team)
+                             quality=body.quality.model_dump() if body.quality else None, team=body.team,
+                             follow_prs=body.follow_prs, take_issues=body.take_issues)
     return sandbox_out(sb, runs)
 
 
@@ -450,6 +456,7 @@ async def destroy_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc,
     sb = svc.get(sandbox_id)
     await asyncio.to_thread(svc.destroy, sandbox_id, ip)
     svc.db.clear_queue(sandbox_id)
+    await asyncio.to_thread(runs.evidence.delete_for_sandbox, sandbox_id)
     if forget := getattr(runs.workspace, "forget", None):
         await asyncio.to_thread(forget, sb)
     return Response(status_code=204)
@@ -676,6 +683,9 @@ class StartRun(BaseModel):
     build_on: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # start from this run's work
     mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission: a lead with builders
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
+    model: str | None = Field(default=None, max_length=80)  # None: the configured default
+    effort: str | None = Field(default=None, max_length=10)
+    playbook_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # the prompt came from it
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
@@ -727,11 +737,14 @@ async def tidy_apply(sandbox_id: str, body: TidyBody, _: Admin, request: Request
 
 @app.post("/api/sandboxes/{sandbox_id}/runs", status_code=201)
 async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request, runs: Runs) -> dict:
+    if body.playbook_id:
+        runs.playbooks.get(body.playbook_id)
     run = await asyncio.to_thread(
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
-        mission=body.mode == "mission", attachments=body.attachments)
+        mission=body.mode == "mission", attachments=body.attachments, model=body.model, effort=body.effort,
+        playbook_id=body.playbook_id)
     runs.launch(run)
     return run_out(run)
 
@@ -743,6 +756,13 @@ class QueueTask(BaseModel):
     max_turns: int | None = Field(default=None, ge=1, le=10_000)
     continue_previous: bool = False
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
+    model: str | None = Field(default=None, max_length=80)
+    effort: str | None = Field(default=None, max_length=10)
+    mode: str = Field(default="single", pattern=r"^(single|mission)$")
+    attempts: int | None = Field(default=None, ge=1, le=10)  # more than 1: attempts (attempts.py)
+    models: list[Annotated[str | None, Field(max_length=80)]] | None = Field(default=None, max_length=10)
+    fresh: bool = False
+    playbook_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")
 
 
 class QueueState(BaseModel):
@@ -829,7 +849,9 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
     runs.queue.add(sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
                    continue_previous=body.continue_previous, ip=auth.client_ip(request),
-                   attachments=body.attachments)
+                   attachments=body.attachments, model=body.model, effort=body.effort, mode=body.mode,
+                   attempts=body.attempts, models=body.models,
+                   fresh=body.fresh, playbook_id=body.playbook_id)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 

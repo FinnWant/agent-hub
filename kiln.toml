@@ -1,0 +1,21 @@
+# Kiln's own setup and checks, for a Kiln sandbox working on this repository.
+# The python template has no Node.js, so there the frontend steps are skipped; in a sandbox
+# with npm they run too.
+version = 1
+
+[setup]
+run = """
+set -e
+python -m pip install --user -q -r backend/requirements-dev.txt ruff
+if command -v npm >/dev/null; then (cd frontend && npm ci --no-audit --no-fund); fi
+"""
+watch = ["backend/requirements.txt", "backend/requirements-dev.txt", "frontend/package-lock.json"]
+timeout = 1200
+
+[checks]
+run = """
+set -e
+(cd backend && python -m pytest -q -p no:cacheprovider)
+if command -v npm >/dev/null; then (cd frontend && npm run build); fi
+"""
+fast = "case {file} in *.py) ruff check --select F,ERA001,FIX {file};; esac"

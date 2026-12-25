@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from .db import Run
     from .runs import RunManager
 
-ROLES_VERSION = "2026-12-20.1"
+ROLES_VERSION = "2026-12-25.1"
 PLUGINS_DIR = "/usr/local/lib/kiln/plugins"
 BASE_PLUGIN = f"{PLUGINS_DIR}/kiln"
 TEAM_PLUGIN = f"{PLUGINS_DIR}/kiln-team"
@@ -102,9 +102,14 @@ a summary of it:
    (the workaround is the defect: ask for the cause to be fixed), are commented-out code, or no
    longer match the code next to them. A short comment on why something surprising must stay
    is fine.
+8. What pages show: if the change affects a page, open the screenshots in
+   /workspace/.kiln/evidence/$KILN_RUN_ID/ with Read and look at them (a mission's builders keep
+   theirs under their own run ids there). A changed page with no screenshot, or one showing a broken
+   layout, overlapping or cut-off text, an error or the wrong content, is a change to ask for. You
+   may take more yourself with `kiln-shot` (see the kiln:screenshots skill); that writes no code.
 
 Only ask for changes that matter: a real defect, a missing piece of the request, missing tests,
-duplicated code, the comments in 7. Not style preferences.
+duplicated code, the comments in 7, a page that looks broken in 8. Not style preferences.
 
 Your last line must be exactly one of:
 VERDICT: approve
@@ -155,6 +160,51 @@ on the answer meanwhile.
 4. Never weaken, skip or delete a test to get green. If a test is wrong, fix what it checks and
    say so in your summary. Tests under protected paths can't be changed at all.
 5. Put tests next to the project's existing ones, in its style, using its fixtures.
+""",
+    ),
+    "screenshots": (
+        "Check a change that affects what a page shows in a browser (preview, kiln-shot screenshots, look, fix), "
+        "and show a short walkthrough by clicking and typing.",
+        """
+Tests say the code runs; a screenshot says the page looks right. When your change affects what a
+page shows (markup, styles, components, copy, layout), check it in a browser before you finish:
+
+1. Start the preview in the background if it isn't running (it must listen on 0.0.0.0, on the
+   port your instructions give), and wait until it answers.
+2. Take a screenshot of each page you changed:
+   `kiln-shot http://localhost:<port>/path --name "Pricing page"`
+   Add `--phone` for a phone-sized view, `--full-page` for the whole page rather than the
+   window, `--wait-for <selector>` if content loads late.
+3. Open every screenshot with the Read tool and look at it: layout, overlapping or cut-off text,
+   missing images, the right content, empty and error states. kiln-shot also lists errors the
+   page logged and requests that failed; treat those as bugs too.
+4. Fix what's wrong and take the screenshots again. Check a phone width when the page should work
+   on phones.
+
+For something that takes a few steps (open a dialog, fill a form, sign in), write the steps:
+
+```bash
+kiln-shot --steps - <<'STEPS'
+open http://localhost:<port>/
+click text=Sign in
+type "#email" "ada@example.com"
+press Enter
+wait-for ".dashboard"
+shot "After signing in"
+size phone
+shot "Dashboard on a phone" full
+STEPS
+```
+
+A target is a CSS selector or text=Words on the element. `kiln-shot --help` lists every step.
+
+The owner sees these screenshots next to your run, so they're also how you show your work: name
+them after what they show, take the states that matter (before and after an action, the empty
+state, an error), and leave out duplicates. Kiln keeps the newest 20 of a run. Don't screenshot
+pages showing secrets or tokens.
+
+If kiln-shot says the sandbox has no browser or not enough memory, don't fight it: say in your
+summary that you couldn't check the pages in a browser, and why.
 """,
     ),
 }

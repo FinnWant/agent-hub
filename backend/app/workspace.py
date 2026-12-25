@@ -57,6 +57,15 @@ class Finalized:
         return (self.commits if self.new_commits < 0 else self.new_commits) > 0
 
 
+@dataclass
+class BaseFile:
+    """A file as the base branch has it. `data` is None when the branch has no such file."""
+    commit: str
+    data: bytes | None
+    origin: str          # "remote": the host's copy of the remote branch; "sandbox": the sandbox's branch
+    stale: bool = False  # the remote couldn't be reached, so this is the copy fetched last time
+
+
 class Workspace(Protocol):
     def prepare(self, sb: Sandbox, run: Run, log, start_from: str | None = None,
                 build_on: str | None = None) -> str: ...
@@ -193,13 +202,29 @@ echo OK
 """
 
 # Missions: a builder works in its own worktree under /workspace/.kiln/wt
-# (ignored by git), on its own branch, started from the lead's last commit.
+# (ignored by git), on its own branch, started from the lead's last commit. An attempt's worktree
+# starts from a given commit (AH_START) instead, so what /workspace has uncommitted doesn't matter.
 WORKTREE_SCRIPT = """set -e
-[ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+[ -n "$AH_START" ] || [ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+start=${AH_START:-HEAD}
+git rev-parse -q --verify "$start^{commit}" >/dev/null || { echo NOSTART; exit 0; }
 mkdir -p "${AH_DIR%/*}"
 git worktree prune
-git worktree add -q -b "$AH_BRANCH" "$AH_DIR" HEAD >/dev/null
-echo "OK $(git rev-parse HEAD)"
+git worktree add -q -b "$AH_BRANCH" "$AH_DIR" "$start" >/dev/null
+echo "OK $(git rev-parse "$start^{commit}")"
+"""
+
+# Point a run's branch at another commit (the attempt the owner picked). Where /workspace has
+# that branch checked out, its tree follows, but only from a clean tree.
+MOVE_BRANCH_SCRIPT = """set -e
+git rev-parse -q --verify "$AH_SHA^{commit}" >/dev/null || { echo NOSHA; exit 0; }
+if [ "$(git symbolic-ref --short -q HEAD)" = "$AH_BRANCH" ]; then
+  [ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+  git reset -q --hard "$AH_SHA"
+else
+  git branch -q -f "$AH_BRANCH" "$AH_SHA"
+fi
+echo OK
 """
 
 # Gate 3: the builder's branch into the lead's, in /workspace, only from a clean tree. A conflict
@@ -216,6 +241,39 @@ else
   git merge --abort 2>/dev/null || git reset -q --hard "$before"
   echo CONFLICT
   printf '%s\n' "$files" | head -n 50
+fi
+"""
+
+# Review: a run's branch into the base branch, in a sandbox without a repository (one with a
+# repository merges through a pull request instead). Only from a clean tree; a fast-forward when
+# the base hasn't moved, else a merge commit. /workspace ends up on the base branch; a conflict
+# puts it back as it was.
+MERGE_BASE_SCRIPT = """set -e
+git rev-parse -q --verify "refs/heads/$AH_BRANCH^{commit}" >/dev/null || { echo NOBRANCH; exit 0; }
+git rev-parse -q --verify "refs/heads/$AH_BASE^{commit}" >/dev/null || { echo NOBASE; exit 0; }
+[ -z "$(git status --porcelain)" ] || { echo "DIRTY $(git symbolic-ref --short -q HEAD || echo HEAD)"; exit 0; }
+before=$(git rev-parse "refs/heads/$AH_BASE")
+tip=$(git rev-parse "refs/heads/$AH_BRANCH")
+if git merge-base --is-ancestor "$tip" "$before"; then echo "ALREADY $before"; exit 0; fi
+orig=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
+if git merge-base --is-ancestor "$before" "$tip"; then
+  if [ "$orig" = "$AH_BASE" ]; then
+    git -c core.hooksPath=/dev/null merge -q --ff-only "$tip"
+  else
+    git update-ref "refs/heads/$AH_BASE" "$tip" "$before"
+    git checkout -q "$AH_BASE"
+  fi
+  echo "FF $before $tip"; exit 0
+fi
+git checkout -q "$AH_BASE"
+if git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit -m "$AH_MSG" "$tip" >/dev/null 2>&1; then
+  echo "MERGED $before $(git rev-parse HEAD)"
+else
+  files=$(git diff --name-only --diff-filter=U || true)
+  git merge --abort 2>/dev/null || git reset -q --hard "$before"
+  git checkout -q "$orig"
+  echo CONFLICT
+  printf '%s\\n' "$files" | head -n 50
 fi
 """
 
@@ -298,6 +356,39 @@ def host_git(args: list[str], home: str, cwd: str | None = None, token: str | No
     return r.stdout
 
 
+def host_git_bytes(args: list[str], home: str, cwd: str | None = None) -> bytes:
+    """host_git for a command whose output is file content (bytes, not text); no credential."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+    try:
+        r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, env=env,
+                           capture_output=True, timeout=HOST_GIT_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        raise WorkspaceError(f"git {args[0]} timed out") from e
+    if r.returncode != 0:
+        raise WorkspaceError(f"git {args[0]} failed: {r.stderr.decode(errors='replace').strip()[-400:]}")
+    return r.stdout
+
+
+# A file at the root or in a folder of the repository, by a plain name (no patterns, no "..").
+BASE_FILE_RE = re.compile(r"^(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._@+-][A-Za-z0-9._@+/-]{0,199}$")
+
+
+def _blob_of(listing: str, path: str, base: str, max_size: int) -> str | None:
+    """The blob id from `git ls-tree -l` output for `path`; None if it isn't there."""
+    for line in listing.splitlines():
+        meta, _, name = line.partition("\t")
+        if name != path:
+            continue
+        parts = meta.split()
+        if len(parts) != 4 or parts[1] != "blob" or parts[0] not in ("100644", "100755"):
+            raise WorkspaceError(f"{path} on {base} isn't a regular file")
+        if int(parts[3]) > max_size:
+            raise WorkspaceError(f"{path} on {base} is larger than {max_size // 1024} KB")
+        return parts[2]
+    return None
+
+
 def export_branch(backend: Backend, sb: Sandbox, branch: str, base: str | None, tmp: str) -> str:
     """Copy `branch` (and `base`, if given and present) out of the sandbox as a git bundle,
     streamed to disk, and fetch it into a fresh bare repository under `tmp`. Returns its path."""
@@ -331,6 +422,8 @@ def valid_branch(name: str) -> bool:
 
 
 class GitWorkspace:
+    wt_root = "/workspace/.kiln/wt/"  # where attempts' worktrees may be made
+
     def __init__(self, backend: Backend, in_bundle: str = IN_BUNDLE, cache_dir: str | Path | None = None) -> None:
         self.backend = backend
         self.in_bundle = in_bundle
@@ -469,19 +562,9 @@ class GitWorkspace:
     def sync_cache(self, sb: Sandbox, base: str, have: list[str]) -> tuple[bytes | None, str]:
         """Fetch `base` from the remote into this sandbox's host cache. Returns a bundle of what the
         sandbox is missing (None: it has every commit already) and the remote's tip."""
-        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        repo = self.cache_dir / f"{sb.id}.git"
         with tempfile.TemporaryDirectory(prefix="ah-sync-") as tmp:
-            if not (repo / "HEAD").exists():
-                host_git(["init", "--quiet", "--bare", str(repo)], home=tmp)
+            repo = self._fetch_cache(sb, base, tmp)
             ref = f"refs/heads/{base}"
-            try:
-                self._git(["fetch", "--quiet", "--no-tags", "--", sb.repo_url or "", f"+{ref}:{ref}"],
-                          home=tmp, cwd=str(repo), url=sb.repo_url or "")
-            except WorkspaceError as e:
-                if "couldn't find remote ref" in str(e):
-                    raise WorkspaceError(f"{sb.repo_url} has no branch {base!r}") from e
-                raise
             tip = host_git(["rev-parse", ref], home=tmp, cwd=str(repo)).strip()
             if tip in have:
                 return None, tip
@@ -502,6 +585,103 @@ class GitWorkspace:
             if Path(out).stat().st_size > MAX_BUNDLE:
                 raise WorkspaceError("Update is larger than 1 GB")
             return Path(out).read_bytes(), tip
+
+    def _fetch_cache(self, sb: Sandbox, base: str, tmp: str) -> Path:
+        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        repo = self.cache_dir / f"{sb.id}.git"
+        if not (repo / "HEAD").exists():
+            host_git(["init", "--quiet", "--bare", str(repo)], home=tmp)
+        ref = f"refs/heads/{base}"
+        try:
+            self._git(["fetch", "--quiet", "--no-tags", "--", sb.repo_url or "", f"+{ref}:{ref}"],
+                      home=tmp, cwd=str(repo), url=sb.repo_url or "")
+        except WorkspaceError as e:
+            if "couldn't find remote ref" in str(e):
+                raise WorkspaceError(f"{sb.repo_url} has no branch {base!r}") from e
+            raise
+        return repo
+
+    def read_base_file(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool = False) -> BaseFile:
+        """`path` as the base branch has it, never as a run's branch has it. With a remote, from the
+        host's copy of the remote branch: what the owner merged there, which nothing in the sandbox
+        can change (an agent can move the sandbox's own base branch). Without one, from the
+        sandbox's base branch. `fetch`: update the host's copy first (it's kept from the last sync)."""
+        if not valid_branch(base):
+            raise WorkspaceError(f"Not a valid branch name: {base!r}")
+        if not BASE_FILE_RE.fullmatch(path):
+            raise WorkspaceError(f"Not a file path Kiln reads: {path!r}")
+        if sb.repo_url:
+            return self._read_cached(sb, base, path, max_size, fetch)
+        return self._read_in_sandbox(sb, base, path, max_size)
+
+    def _read_cached(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool) -> BaseFile:
+        repo = self.cache_dir / f"{sb.id}.git"
+        ref = f"refs/heads/{base}"
+        with tempfile.TemporaryDirectory(prefix="ah-read-") as tmp:
+            def have() -> str | None:
+                if not (repo / "HEAD").exists():
+                    return None
+                try:
+                    return host_git(["rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], home=tmp,
+                                    cwd=str(repo)).strip() or None
+                except WorkspaceError:
+                    return None
+
+            stale = False
+            if fetch or have() is None:
+                try:
+                    self._fetch_cache(sb, base, tmp)
+                except WorkspaceError:
+                    if have() is None:
+                        raise
+                    stale = True
+            commit = have()
+            if commit is None:
+                raise WorkspaceError(f"{base} hasn't been fetched from {sb.repo_url}")
+            listing = host_git(["ls-tree", "-l", commit, "--", path], home=tmp, cwd=str(repo))
+            blob = _blob_of(listing, path, base, max_size)
+            data = None if blob is None else host_git_bytes(["cat-file", "blob", blob], home=tmp, cwd=str(repo))
+        return BaseFile(commit, data, "remote", stale)
+
+    def _read_in_sandbox(self, sb: Sandbox, base: str, path: str, max_size: int) -> BaseFile:
+        from .quality import GIT, GIT_ENV
+
+        def git(*args: str) -> str:
+            r = self.backend.exec(sb.container_id or "", [*GIT, *args], 60, GIT_ENV)
+            if r.exit_code != 0:
+                raise WorkspaceError(r.output.strip()[-300:] or f"git {args[0]} failed")
+            return r.output
+
+        try:
+            commit = git("rev-parse", "-q", "--verify", f"refs/heads/{base}^{{commit}}").strip()
+        except WorkspaceError as e:
+            raise WorkspaceError(f"Base branch {base!r} isn't in the sandbox yet") from e
+        if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+            raise WorkspaceError(f"Couldn't resolve {base}")
+        blob = _blob_of(git("ls-tree", "-l", commit, "--", path), path, base, max_size)
+        data = None if blob is None else git("cat-file", "blob", blob).encode()
+        return BaseFile(commit, data, "sandbox")
+
+    def blob_ids(self, sb: Sandbox, rev: str, paths: list[str]) -> dict[str, str]:
+        """The git object id of each of `paths` that exists at `rev` in /workspace, e.g. to tell
+        whether a lockfile changed. `rev`: a commit id or HEAD."""
+        from .quality import GIT, GIT_ENV
+
+        if not (rev == "HEAD" or re.fullmatch(r"[0-9a-f]{40,64}", rev)):
+            raise WorkspaceError(f"Not a commit: {rev!r}")
+        paths = [p for p in paths if BASE_FILE_RE.fullmatch(p)]
+        if not paths:
+            return {}
+        r = self.backend.exec(sb.container_id or "", [*GIT, "ls-tree", rev, "--", *paths], 60, GIT_ENV)
+        if r.exit_code != 0:
+            raise WorkspaceError(r.output.strip()[-300:] or "git ls-tree failed")
+        out = {}
+        for line in r.output.splitlines():
+            meta, _, name = line.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and name in paths:
+                out[name] = f"{parts[0]} {parts[2]}"
+        return out
 
     def forget(self, sb: Sandbox) -> None:
         import shutil
@@ -538,6 +718,30 @@ class GitWorkspace:
         log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
         return lead.branch or ""
 
+    def worktree_at(self, sb: Sandbox, run: Run, start: str, log) -> str:
+        """`run`'s worktree (run.workdir) on its branch, from commit `start`. Returns that commit."""
+        if not BRANCH_RE.fullmatch(run.branch or "") or not (run.workdir or "").startswith(self.wt_root):
+            raise WorkspaceError("Bad branch or worktree")
+        if not re.fullmatch(r"[0-9a-f]{40}", start or ""):
+            raise WorkspaceError("Bad start commit")
+        last = self._sh(sb, WORKTREE_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_DIR": run.workdir or "",
+                                              "AH_START": start}).splitlines()[-1]
+        if last == "NOSTART":
+            raise WorkspaceError(f"Commit {start[:10]} is no longer in the sandbox's repository")
+        log(f"Worktree {run.workdir} on {run.branch}, from {start[:10]}")
+        return last.split()[1]
+
+    def move_branch(self, sb: Sandbox, run: Run, sha: str) -> None:
+        """Point run.branch at commit `sha`."""
+        if not BRANCH_RE.fullmatch(run.branch or "") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+            raise WorkspaceError("Bad branch or commit")
+        last = self._sh(sb, MOVE_BRANCH_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_SHA": sha}).splitlines()[-1]
+        if last == "NOSHA":
+            raise WorkspaceError(f"Commit {sha[:10]} is no longer in the sandbox's repository")
+        if last == "DIRTY":
+            raise WorkspaceError(f"/workspace has uncommitted changes on {run.branch}; commit or discard them "
+                                 "in the terminal first")
+
     def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
         """("ok", previous head) | ("conflict", files) | ("dirty", "") | ("elsewhere", branch)."""
         out = self._sh(sb, MERGE_SCRIPT, {"AH_LEAD": lead.branch or "", "AH_BRANCH": run.branch or "",
@@ -551,6 +755,25 @@ class GitWorkspace:
             return "ok", rest[0]
         if word == "CONFLICT":
             return "conflict", [f for f in out[i + 1:] if f.strip()]
+        return word.lower(), " ".join(rest)
+
+    def merge_into_base(self, sb: Sandbox, run: Run, message: str) -> tuple[str, str | list[str]]:
+        """The run's branch into its base branch in /workspace (a sandbox without a repository).
+        ("ff", new head) | ("merged", merge commit) | ("already", base head) |
+        ("conflict", files) | ("dirty", branch checked out) | ("nobranch", "") | ("nobase", "")."""
+        branch, base = run.branch or "", run.base_branch or ""
+        if not BRANCH_RE.fullmatch(branch) or not valid_branch(base):
+            raise WorkspaceError("Unexpected branch name")
+        out = self._sh(sb, MERGE_BASE_SCRIPT, {"AH_BRANCH": branch, "AH_BASE": base, "AH_MSG": message}).splitlines()
+        i = next((n for n, line in enumerate(out) if line.split()[:1] and line.split()[0] in
+                  ("FF", "MERGED", "ALREADY", "CONFLICT", "DIRTY", "NOBRANCH", "NOBASE")), None)
+        if i is None:
+            raise WorkspaceError("The merge said nothing")
+        word, *rest = out[i].split()
+        if word == "CONFLICT":
+            return "conflict", [f for f in out[i + 1:] if f.strip()]
+        if word in ("FF", "MERGED"):
+            return word.lower(), rest[-1]
         return word.lower(), " ".join(rest)
 
     def is_clean(self, sb: Sandbox) -> bool:
@@ -602,8 +825,10 @@ class GitWorkspace:
 
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool:
         """`explicit`: the owner asked for this push (e.g. to open a pull request), so the
-        sandbox's automatic-push setting doesn't apply."""
+        sandbox's automatic-push setting doesn't apply. A run with `push_to` (fixing a pull
+        request) goes to that existing branch instead of its own, only as a fast-forward."""
         branch = run.branch or ""
+        target = run.push_to or branch
         if not ((sb.allow_push or explicit) and sb.repo_url):
             return False
         if not github_auth.configured():
@@ -612,20 +837,43 @@ class GitWorkspace:
         if not github_repo(sb.repo_url):
             log("Push is only supported for github.com repositories; skipped")
             return False
-        if not BRANCH_RE.fullmatch(branch):  # never main/master or anything else
-            raise WorkspaceError(f"Refusing to push unexpected branch {branch!r}")
+        if not (BRANCH_RE.fullmatch(branch) and BRANCH_RE.fullmatch(target)):  # never main/master or anything else
+            raise WorkspaceError(f"Refusing to push unexpected branch {branch!r} to {target!r}")
         with tempfile.TemporaryDirectory(prefix="ah-push-") as tmp:
             try:
                 repo = export_branch(self.backend, sb, branch, None, tmp)
             except BackendError as e:
                 raise WorkspaceError(str(e)) from e
-            log(f"Pushing {branch} to {sb.repo_url}")
-            ref = f"refs/heads/{branch}"
+            if target != branch:
+                self._fast_forward_only(sb.repo_url, repo, tmp, branch, target)
+            log(f"Pushing {branch} to {sb.repo_url}" + (f" as {target}" if target != branch else ""))
             # Exactly one branch, no force, explicit URL (no remotes or config from the sandbox).
-            self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"{ref}:{ref}"], home=tmp, cwd=repo,
-                      url=sb.repo_url, access="write")
-        log(f"Pushed {branch}")
+            try:
+                self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"refs/heads/{branch}:refs/heads/{target}"],
+                          home=tmp, cwd=repo, url=sb.repo_url, access="write")
+            except WorkspaceError as e:
+                if target != branch and ("non-fast-forward" in str(e) or "fetch first" in str(e)):
+                    raise WorkspaceError(f"{target} changed on GitHub meanwhile; Kiln never force-pushes, so "
+                                         f"the work stays on {branch}") from e
+                raise
+        log(f"Pushed {branch}" + (f" to {target}" if target != branch else ""))
         return True
+
+    def _fast_forward_only(self, url: str, repo: str, tmp: str, branch: str, target: str) -> None:
+        """Before pushing `branch` onto the remote `target`: `target` must exist there and be an
+        ancestor of `branch`, so the push only adds commits."""
+        try:
+            self._git(["fetch", "--quiet", "--no-tags", url, f"refs/heads/{target}:refs/kiln/target"],
+                      home=tmp, cwd=repo, url=url, access="read")
+        except WorkspaceError as e:
+            if "couldn't find remote ref" in str(e).lower():
+                raise WorkspaceError(f"{target} is no longer on GitHub (merged or deleted?); not pushing") from e
+            raise
+        try:
+            host_git(["merge-base", "--is-ancestor", "refs/kiln/target", f"refs/heads/{branch}"], home=tmp, cwd=repo)
+        except WorkspaceError as e:
+            raise WorkspaceError(f"{target} on GitHub has commits that {branch} doesn't have, so pushing it would "
+                                 f"not be a fast-forward; Kiln never force-pushes, so the work stays on {branch}") from e
 
     def _git(self, args: list[str], home: str, cwd: str | None = None, url: str = "",
              access: github_auth.Access = "read") -> str:
@@ -662,6 +910,8 @@ class FakeWorkspace:
         self.built_on: str | None = None
         self.head_branch: str | None = "main"
         self.finalize_changes = True  # False: the agent changed nothing
+        self.base_files: dict[str, dict[str, str]] = {}  # base branch -> path -> content
+        self.blobs: dict[str, str] = {}  # path -> object id, the same at every commit
 
     def prepare(self, sb: Sandbox, run: Run, log, start_from: str | None = None,
                 build_on: str | None = None) -> str:
@@ -693,6 +943,17 @@ class FakeWorkspace:
     def forget(self, sb: Sandbox) -> None:
         pass
 
+    def read_base_file(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool = False) -> BaseFile:
+        import hashlib
+
+        files = self.base_files.get(base, {})
+        commit = hashlib.sha1(repr(sorted(files.items())).encode()).hexdigest()
+        text = files.get(path)
+        return BaseFile(commit, None if text is None else text.encode(), "remote" if sb.repo_url else "sandbox")
+
+    def blob_ids(self, sb: Sandbox, rev: str, paths: list[str]) -> dict[str, str]:
+        return {p: self.blobs[p] for p in paths if p in self.blobs}
+
     def checkpoint(self, sb: Sandbox, run: Run, n: int) -> tuple[str, list[str]] | None:
         self.checkpoints = getattr(self, "checkpoints", 0)
         if not getattr(self, "changes", True):
@@ -704,6 +965,10 @@ class FakeWorkspace:
         self.rewound = sha
 
     def stats(self, sb: Sandbox, run: Run) -> dict:
+        if run.role == "attempt":  # attempts differ, so the demo has something to compare
+            n = int(run.id[:4], 16) if re.fullmatch(r"[0-9a-f]{4}.*", run.id) else 0
+            names = ["README.md", "src/app.py", "tests/test_app.py", "pyproject.toml"][:1 + n % 4]
+            return {"files": len(names), "insertions": 8 + n % 60, "deletions": n % 9, "names": names}
         return {"files": 2, "insertions": 30, "deletions": 4, "names": ["README.md", "src/app.py"]}
 
     def finalize(self, sb: Sandbox, run: Run, log) -> Finalized:
@@ -726,11 +991,30 @@ class FakeWorkspace:
         log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
         return lead.branch or ""
 
+    def worktree_at(self, sb: Sandbox, run: Run, start: str, log) -> str:
+        if self.fail_prepare:
+            raise WorkspaceError(self.fail_prepare)
+        self.worktrees = getattr(self, "worktrees", set()) | {run.workdir}
+        log(f"Worktree {run.workdir} on {run.branch}, from {start[:10]}")
+        return start
+
+    def move_branch(self, sb: Sandbox, run: Run, sha: str) -> None:
+        self.moved = getattr(self, "moved", []) + [(run.branch, sha)]
+
     merge_result: tuple[str, str | list[str]] = ("ok", "d" * 40)
 
     def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
         self.merged = getattr(self, "merged", []) + [run.branch]
         return self.merge_result
+
+    merge_base_result: tuple[str, str | list[str]] | None = None  # None: a fast-forward
+
+    def merge_into_base(self, sb: Sandbox, run: Run, message: str) -> tuple[str, str | list[str]]:
+        self.merged_into_base = getattr(self, "merged_into_base", []) + [run.branch]
+        if self.merge_base_result is not None:
+            return self.merge_base_result
+        self.head_branch = run.base_branch
+        return "ff", (run.commit_sha or "c" * 40)
 
     clean = True
 
@@ -752,16 +1036,25 @@ class FakeWorkspace:
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool:
         if not ((sb.allow_push or explicit) and sb.repo_url):
             return False
-        if not BRANCH_RE.fullmatch(run.branch or ""):
+        if not BRANCH_RE.fullmatch(run.branch or "") or (run.push_to and not BRANCH_RE.fullmatch(run.push_to)):
             raise WorkspaceError("bad branch")
         self.pushed.append(run.branch or "")
-        log(f"Pushed {run.branch}")
+        if run.push_to:
+            self.pushed_to = getattr(self, "pushed_to", []) + [(run.branch, run.push_to)]
+        log(f"Pushed {run.branch}" + (f" to {run.push_to}" if run.push_to else ""))
         return True
 
 
 def default_workspace(backend: Backend) -> Workspace:
-    return FakeWorkspace() if config.settings.demo_mode else GitWorkspace(backend)
+    if config.settings.demo_mode:
+        from .demo import KILN_TOML
+
+        fake = FakeWorkspace()
+        fake.base_files = {"main": {"kiln.toml": KILN_TOML}}
+        fake.blobs = {"requirements.txt": "100644 " + "a" * 40}
+        return fake
+    return GitWorkspace(backend)
 
 
-__all__ = ["BackendError", "BRANCH_RE", "Finalized", "GitWorkspace", "FakeWorkspace", "Workspace",
+__all__ = ["BackendError", "BaseFile", "BRANCH_RE", "Finalized", "GitWorkspace", "FakeWorkspace", "Workspace",
            "WorkspaceError", "commit_message", "default_workspace"]

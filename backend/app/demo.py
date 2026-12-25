@@ -20,6 +20,22 @@ TREE: dict[str, list[dict[str, Any]]] = {
 CONTENT = {"README.md": README, "src/app.py": APP, "pyproject.toml": '[project]\nname = "demo"\nversion = "0.1.0"\n',
            "tests/test_app.py": "from src.app import greet\n\n\ndef test_greet():\n    assert greet('x') == 'Hello, x!'\n"}
 
+KILN_TOML = """version = 1
+
+[setup]
+run = "python -m pip install --user -q -r requirements.txt"
+watch = ["requirements.txt"]
+
+[checks]
+run = "python -m pytest -q"
+fast = "ruff check {file}"
+protected = ["tests/acceptance/**"]
+coverage = { run = "python -m pytest -q --cov=. --cov-report=xml", file = "coverage.xml", floor = 80 }
+
+[preview]
+run = "python -m http.server {port}"
+"""
+
 PATCH = """diff --git a/README.md b/README.md
 index 1a2b3c4..5d6e7f8 100644
 --- a/README.md

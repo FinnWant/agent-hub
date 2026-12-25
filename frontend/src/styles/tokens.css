@@ -1,5 +1,6 @@
 /* Kiln design tokens (Figma: "Kiln" file, collections prim / col / sp / motion).
-   Dark only. Ember is reserved for the primary action and focus; status colours carry state. */
+   Dark only. Ember is reserved for the primary action and focus; status colours carry state;
+   data colours chart activity. A screen has at most one ember button. */
 :root {
   /* Primitives: slate */
   --slate-50: #f6f8fb;
@@ -37,6 +38,7 @@
   --blue-400: #6fa0ff;
   --blue-500: #4a7ff0;
   --violet-400: #a88bfa;
+  --teal-400: #3fd0c9;
 
   /* Semantic: backgrounds */
   --bg-canvas: var(--slate-975);
@@ -76,6 +78,14 @@
   --status-info: var(--blue-400);
   --status-info-subtle: rgb(74 127 240 / 0.12);
   --status-idle: var(--slate-500);
+  /* Ready for review: the one state that asks for the owner's judgement, kept apart from success */
+  --status-review: var(--violet-400);
+  --status-review-subtle: rgb(168 139 250 / 0.14);
+  /* Data: what an agent spends its time on. Never used for state or actions. */
+  --data-reading: var(--slate-400);
+  --data-editing: var(--violet-400);
+  --data-running: var(--teal-400);
+  --data-waiting: var(--amber-400);
 
   /* Spacing (4px grid) */
   --space-0-5: 2px;
