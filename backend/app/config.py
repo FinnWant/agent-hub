@@ -173,6 +173,10 @@ class Settings:
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)
+    # Attempts: agents given the same prompt at once, in one sandbox. Each gets a share of the
+    # sandbox's memory, so a sandbox fits memory // attempt_memory of them.
+    attempts_max: int = _int("ATTEMPTS_MAX", 4)
+    attempt_memory: int = _size("ATTEMPT_MEMORY", "512m")
     # "gateway" (default): agents get a per-run key, the token stays in the Claude gateway.
     # "direct": the token itself goes into the sandbox (only if the gateway doesn't work for you).
     claude_token_mode: str = os.getenv("CLAUDE_TOKEN_MODE", "gateway")

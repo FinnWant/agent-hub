@@ -193,13 +193,29 @@ echo OK
 """
 
 # Missions: a builder works in its own worktree under /workspace/.kiln/wt
-# (ignored by git), on its own branch, started from the lead's last commit.
+# (ignored by git), on its own branch, started from the lead's last commit. An attempt's worktree
+# starts from a given commit (AH_START) instead, so what /workspace has uncommitted doesn't matter.
 WORKTREE_SCRIPT = """set -e
-[ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+[ -n "$AH_START" ] || [ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+start=${AH_START:-HEAD}
+git rev-parse -q --verify "$start^{commit}" >/dev/null || { echo NOSTART; exit 0; }
 mkdir -p "${AH_DIR%/*}"
 git worktree prune
-git worktree add -q -b "$AH_BRANCH" "$AH_DIR" HEAD >/dev/null
-echo "OK $(git rev-parse HEAD)"
+git worktree add -q -b "$AH_BRANCH" "$AH_DIR" "$start" >/dev/null
+echo "OK $(git rev-parse "$start^{commit}")"
+"""
+
+# Point a run's branch at another commit (the attempt the owner picked). Where /workspace has
+# that branch checked out, its tree follows, but only from a clean tree.
+MOVE_BRANCH_SCRIPT = """set -e
+git rev-parse -q --verify "$AH_SHA^{commit}" >/dev/null || { echo NOSHA; exit 0; }
+if [ "$(git symbolic-ref --short -q HEAD)" = "$AH_BRANCH" ]; then
+  [ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 0; }
+  git reset -q --hard "$AH_SHA"
+else
+  git branch -q -f "$AH_BRANCH" "$AH_SHA"
+fi
+echo OK
 """
 
 # Gate 3: the builder's branch into the lead's, in /workspace, only from a clean tree. A conflict
@@ -331,6 +347,8 @@ def valid_branch(name: str) -> bool:
 
 
 class GitWorkspace:
+    wt_root = "/workspace/.kiln/wt/"  # where attempts' worktrees may be made
+
     def __init__(self, backend: Backend, in_bundle: str = IN_BUNDLE, cache_dir: str | Path | None = None) -> None:
         self.backend = backend
         self.in_bundle = in_bundle
@@ -538,6 +556,30 @@ class GitWorkspace:
         log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
         return lead.branch or ""
 
+    def worktree_at(self, sb: Sandbox, run: Run, start: str, log) -> str:
+        """`run`'s worktree (run.workdir) on its branch, from commit `start`. Returns that commit."""
+        if not BRANCH_RE.fullmatch(run.branch or "") or not (run.workdir or "").startswith(self.wt_root):
+            raise WorkspaceError("Bad branch or worktree")
+        if not re.fullmatch(r"[0-9a-f]{40}", start or ""):
+            raise WorkspaceError("Bad start commit")
+        last = self._sh(sb, WORKTREE_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_DIR": run.workdir or "",
+                                              "AH_START": start}).splitlines()[-1]
+        if last == "NOSTART":
+            raise WorkspaceError(f"Commit {start[:10]} is no longer in the sandbox's repository")
+        log(f"Worktree {run.workdir} on {run.branch}, from {start[:10]}")
+        return last.split()[1]
+
+    def move_branch(self, sb: Sandbox, run: Run, sha: str) -> None:
+        """Point run.branch at commit `sha`."""
+        if not BRANCH_RE.fullmatch(run.branch or "") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+            raise WorkspaceError("Bad branch or commit")
+        last = self._sh(sb, MOVE_BRANCH_SCRIPT, {"AH_BRANCH": run.branch or "", "AH_SHA": sha}).splitlines()[-1]
+        if last == "NOSHA":
+            raise WorkspaceError(f"Commit {sha[:10]} is no longer in the sandbox's repository")
+        if last == "DIRTY":
+            raise WorkspaceError(f"/workspace has uncommitted changes on {run.branch}; commit or discard them "
+                                 "in the terminal first")
+
     def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
         """("ok", previous head) | ("conflict", files) | ("dirty", "") | ("elsewhere", branch)."""
         out = self._sh(sb, MERGE_SCRIPT, {"AH_LEAD": lead.branch or "", "AH_BRANCH": run.branch or "",
@@ -704,6 +746,10 @@ class FakeWorkspace:
         self.rewound = sha
 
     def stats(self, sb: Sandbox, run: Run) -> dict:
+        if run.role == "attempt":  # attempts differ, so the demo has something to compare
+            n = int(run.id[:4], 16) if re.fullmatch(r"[0-9a-f]{4}.*", run.id) else 0
+            names = ["README.md", "src/app.py", "tests/test_app.py", "pyproject.toml"][:1 + n % 4]
+            return {"files": len(names), "insertions": 8 + n % 60, "deletions": n % 9, "names": names}
         return {"files": 2, "insertions": 30, "deletions": 4, "names": ["README.md", "src/app.py"]}
 
     def finalize(self, sb: Sandbox, run: Run, log) -> Finalized:
@@ -725,6 +771,16 @@ class FakeWorkspace:
         self.worktrees = getattr(self, "worktrees", set()) | {run.workdir}
         log(f"Worktree {run.workdir} on {run.branch}, from the lead's {run.start_sha[:10]}")
         return lead.branch or ""
+
+    def worktree_at(self, sb: Sandbox, run: Run, start: str, log) -> str:
+        if self.fail_prepare:
+            raise WorkspaceError(self.fail_prepare)
+        self.worktrees = getattr(self, "worktrees", set()) | {run.workdir}
+        log(f"Worktree {run.workdir} on {run.branch}, from {start[:10]}")
+        return start
+
+    def move_branch(self, sb: Sandbox, run: Run, sha: str) -> None:
+        self.moved = getattr(self, "moved", []) + [(run.branch, sha)]
 
     merge_result: tuple[str, str | list[str]] = ("ok", "d" * 40)
 

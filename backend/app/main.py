@@ -742,6 +742,8 @@ class QueueTask(BaseModel):
     model: str | None = Field(default=None, max_length=80)
     effort: str | None = Field(default=None, max_length=10)
     mode: str = Field(default="single", pattern=r"^(single|mission)$")
+    attempts: int | None = Field(default=None, ge=1, le=10)  # more than 1: attempts (attempts.py)
+    models: list[Annotated[str | None, Field(max_length=80)]] | None = Field(default=None, max_length=10)
 
 
 class QueueState(BaseModel):
@@ -828,7 +830,8 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
     runs.queue.add(sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
                    continue_previous=body.continue_previous, ip=auth.client_ip(request),
-                   attachments=body.attachments, model=body.model, effort=body.effort, mode=body.mode)
+                   attachments=body.attachments, model=body.model, effort=body.effort, mode=body.mode,
+                   attempts=body.attempts, models=body.models)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 
