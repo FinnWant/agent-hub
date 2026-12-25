@@ -34,7 +34,8 @@ export type Limits = { timeout_minutes?: number; max_turns?: number };
 
 export const attemptsApi = {
   start: (sandboxId: string, body: Limits & { prompt: string; count: number; models?: (string | null)[];
-    model?: string; effort?: Effort; fresh?: boolean; build_on?: string; attachments?: string[] }) =>
+    model?: string; effort?: Effort; fresh?: boolean; build_on?: string; attachments?: string[];
+    playbook_id?: string }) =>
     request<AttemptGroup>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/attempts`, body),
   get: (runId: string) => request<AttemptGroup>("GET", `/runs/${encodeURIComponent(runId)}/attempts`),
   pick: (groupId: string, attemptId: string) =>
@@ -43,7 +44,8 @@ export const attemptsApi = {
   limit: (sandboxId: string) => request<AttemptsLimit>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/attempts/limit`),
   /** Queue a task; with `attempts` > 1 it starts as attempts. */
   enqueue: (sandboxId: string, body: Limits & { prompt: string; continue_previous?: boolean; attachments?: string[];
-    model?: string; effort?: Effort; attempts?: number; models?: (string | null)[] }) =>
+    model?: string; effort?: Effort; attempts?: number; models?: (string | null)[];
+    fresh?: boolean; playbook_id?: string }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
 };
 

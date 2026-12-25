@@ -232,7 +232,7 @@ class Attempts:
                timeout: int | None, max_turns: int | None, ip: str, model: str | None = None,
                effort: str | None = None, fresh: bool = False, build_on: str | None = None,
                attachments: list[str] | None = None, from_task: str | None = None, source: str | None = None,
-               mission: bool = False, continuing: bool = False) -> Run:
+               mission: bool = False, continuing: bool = False, playbook_id: str | None = None) -> Run:
         """Record a group run and its attempts (queued). Call `RunManager.launch(group)` afterwards.
         `models`: one per attempt (None: the configured default), or none at all to give every attempt
         `model`. The rest is as for RunManager.create."""
@@ -247,7 +247,8 @@ class Attempts:
         same = chosen[0] if len(set(chosen)) == 1 else None
         group = self.m.create(sandbox_id=sandbox_id, prompt=prompt, runner=runner, timeout=timeout,
                               max_turns=max_turns, ip=ip, fresh=fresh, build_on=build_on, attachments=attachments,
-                              from_task=from_task, model=same, effort=effort, source=source)
+                              from_task=from_task, model=same, effort=effort, source=source,
+                              playbook_id=playbook_id)
         self.db.update_run(group, role="attempts", attempt=count)
         now = time.time()
         for n, m in enumerate(chosen, 1):

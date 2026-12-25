@@ -644,6 +644,45 @@ coverage = { run = "npx vitest run --coverage --coverage.reporter=cobertura", fi
 
 Kiln's own repository has a [`kiln.toml`](kiln.toml) as an example.
 
+### Automations: schedules, suggestions, playbooks
+
+The **Automations** page in the sidebar has three tabs. Everything you change there goes to the
+audit log.
+
+- **Playbooks** are reusable prompts, shared by every sandbox: a name, a one-line description, a
+  prompt with an optional `{input}` that you fill in each time, report sections the agent ends
+  its summary with, and defaults for the run (single agent or mission, model, effort, time
+  limit, turns, fresh or building on the latest work). Pick one in a sandbox's run composer to
+  fill in the prompt and the options; the run records the playbook and shows its name. Kiln
+  seeds a few built-in playbooks once; delete the ones you don't want and **Restore built-ins**
+  brings them back. A playbook a schedule uses can't be deleted.
+- **Schedules** queue a prompt or a playbook in a sandbox on a five-field cron expression
+  (`*`, ranges, lists, steps, month and day names, and `@daily`-style shortcuts) in a time zone
+  you choose (the server's own by default). When both the day of the month and the day of the
+  week are restricted, either one matching is enough, as in cron. A time the clocks skip (02:30
+  on the night they go forward) runs at the first minute after the change; a time the clocks
+  repeat runs once. The editor describes the schedule in words and shows the next few times. A
+  schedule never piles up: if its previous task is still queued or running, that time is
+  skipped and the schedule says so. If Kiln was down at a scheduled time, it runs the task once
+  when it's back, however many times were missed, and the schedule says that too. **Run now**,
+  the on/off switch, **Edit** and **Delete** are on each schedule.
+- **Suggestions** are tasks Kiln finds worth doing in a sandbox (**Find tasks**, also on each
+  sandbox's page, or once a week if you turn it on): `TODO`, `FIXME`, `XXX` and `HACK` notes in
+  the repository's tracked files, checks that failed in the last run, and failed runs nobody
+  followed up. **Ask an agent for ideas** queues a read-only run of the built-in "Find tasks
+  worth doing" playbook and turns the tasks it proposes into cards. Each card has the prompt it
+  would queue; text quoted from the repository or a run is fenced in it as data, not
+  instructions. **Queue it** adds the task to the sandbox's queue; **Dismiss** hides it, and a
+  dismissed or queued suggestion doesn't come back unless what it's about changes.
+
+The API: `GET/POST /api/playbooks`, `PUT/DELETE /api/playbooks/{id}`,
+`POST /api/playbooks/restore`; `GET/POST /api/schedules`, `PUT/PATCH/DELETE
+/api/schedules/{id}`, `POST /api/schedules/{id}/run`, `GET /api/schedules/preview?cron=&tz=`,
+`GET /api/timezones`; `GET/PATCH /api/sandboxes/{id}/suggestions`, `POST
+/api/sandboxes/{id}/suggestions/scan`, `.../ask` and `.../restore`, and `POST
+/api/suggestions/{id}/queue` and `.../dismiss`. `POST /api/sandboxes/{id}/runs` and
+`.../queue` take a `playbook_id`.
+
 ## Previews
 
 Each sandbox gets a host port from `PREVIEW_PORT_RANGE` (8200–8299) when it is created, mapped
@@ -754,4 +793,4 @@ sudo bash deploy/security-audit.sh   # read-only snapshot: firewall, open ports,
 6. Hardening — Claude gateway, per-sandbox networks, host-side diff, disk guard, root-owned
    install, session revocation, host check *(current)*
 
-**Later:** gVisor, egress domain allowlist, multiple runners, run templates, scheduled runs.
+**Later:** gVisor, egress domain allowlist, multiple runners.

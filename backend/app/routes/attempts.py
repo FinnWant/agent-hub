@@ -30,6 +30,7 @@ class StartAttempts(BaseModel):
     build_on: str | None = Field(default=None, pattern=RUN_ID)
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
     mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission is refused, with the reason
+    playbook_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")
 
 
 def _out(runs, group, attempts) -> dict:
@@ -48,6 +49,7 @@ async def start_attempts(sandbox_id: str, body: StartAttempts, _: Admin, request
         count=body.count, models=body.models, model=body.model, effort=body.effort,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), fresh=body.fresh, build_on=body.build_on, attachments=body.attachments,
+        playbook_id=body.playbook_id,
         mission=body.mode == "mission")
     runs.launch(group)
     return _out(runs, runs.get(group.id), runs.attempts.of(group))

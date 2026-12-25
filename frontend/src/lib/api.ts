@@ -149,6 +149,8 @@ export interface Run {
   push_to?: string | null;
   pr_state?: "open" | "merged" | "closed" | null;
   pr_fixes?: number;
+  /** The playbook its prompt came from. */
+  playbook_id?: string | null;
   sandbox_id: string;
   /** The Claude account the run used, its mission, and its agent in that mission. */
   account: string | null;
@@ -611,7 +613,7 @@ export const api = {
       "POST", `/sandboxes/${encodeURIComponent(sandboxId)}/tidy`, { groups }),
   startRun: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number;
     max_turns?: number; continue_from?: string; fresh?: boolean; build_on?: string; mode?: "single" | "mission";
-    attachments?: string[]; model?: string; effort?: Effort }) =>
+    attachments?: string[]; model?: string; effort?: Effort; playbook_id?: string }) =>
     request<Run>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/runs`, body),
   run: (id: string) => request<Run>("GET", `/runs/${encodeURIComponent(id)}`),
   mission: (runId: string) => request<Mission>("GET", `/runs/${encodeURIComponent(runId)}/mission`),
@@ -621,7 +623,8 @@ export const api = {
   syncSandbox: (id: string) => request<{ message: string }>("POST", `/sandboxes/${encodeURIComponent(id)}/sync`),
   queue: (sandboxId: string) => request<TaskQueue>("GET", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`),
   enqueue: (sandboxId: string, body: { prompt: string; runner?: string; timeout_minutes?: number; max_turns?: number;
-    continue_previous?: boolean; attachments?: string[]; model?: string; effort?: Effort; mode?: "single" | "mission" }) =>
+    continue_previous?: boolean; attachments?: string[]; model?: string; effort?: Effort; mode?: "single" | "mission";
+    fresh?: boolean; playbook_id?: string }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
   setQueuePaused: (sandboxId: string, paused: boolean) =>
     request<TaskQueue>("PATCH", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, { paused }),

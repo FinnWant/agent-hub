@@ -198,6 +198,14 @@ class RunManager:
 
         self.attempts = Attempts(self)
 
+        from .playbooks import Playbooks
+        from .schedules import Schedules
+        from .suggestions import Suggestions
+
+        self.playbooks = Playbooks(db)
+        self.schedules = Schedules(self)
+        self.suggestions = Suggestions(self)
+
     def get(self, run_id: str) -> Run:
         run = self.db.get_run(run_id)
         if run is None:
@@ -264,7 +272,7 @@ class RunManager:
                fresh: bool = False, build_on: str | None = None, mission: bool = False,
                attachments: list[str] | None = None, from_task: str | None = None,
                model: str | None = None, effort: str | None = None, source: str | None = None,
-               push_to: str | None = None) -> Run:
+               push_to: str | None = None, playbook_id: str | None = None) -> Run:
         """Validate and record a run. Call `launch(run)` from the event loop afterwards.
         `continue_from`: a finished run of this sandbox whose branch (and agent session) the new
         run picks up. Otherwise the run starts from `build_on` (a run of this sandbox) or, unless
@@ -274,7 +282,8 @@ class RunManager:
         queued task this run comes from, whose attachments it takes over.
         `model`, `effort`: for this run's agent (None: the configured default). `source`: who
         started it (Run.source). `push_to`: an agent/ branch its work is pushed to instead of its
-        own, e.g. the branch of the pull request it fixes; it must continue that branch's run."""
+        own, e.g. the branch of the pull request it fixes; it must continue that branch's run.
+        `playbook_id`: the playbook the prompt came from, kept for the record."""
         s = config.settings
         try:
             model, effort = check_choice(model, effort)
@@ -353,7 +362,7 @@ class RunManager:
                       team=(bool(sb.team) or mission) and runner == "claude-code",
                       roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None,
                       role="lead" if mission else None, model=model, effort=effort, source=source,
-                      push_to=push_to)
+                      push_to=push_to, playbook_id=playbook_id)
             self.db.insert_run(run)
             self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],

@@ -17,6 +17,7 @@ import { ReviewBar, ReviewTag } from "./ReviewBar";
 import { RunChips, RunOptionsButton, RunOptionsPanel, optionsBody, useRunOptions } from "./AttemptsOptions";
 import { AttemptOf, AttemptsPanel } from "./AttemptsPanel";
 import { attemptsApi } from "../lib/attempts";
+import { PlaybookPicker, RunOrigin } from "./PlaybookPicker";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -217,6 +218,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [carryOn, setCarryOn] = useState(false);
   const [fresh, setFresh] = useState(false);
   const [mode, setMode] = useState<"single" | "mission">("single");
+  const [playbookId, setPlaybookId] = useState<string | null>(null);
   const base = sb.base_branch ?? "the base branch";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -257,9 +259,11 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
       if (queueing) {
         onQueued(await attemptsApi.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
           ...(files.ids.length ? { attachments: files.ids } : {}), ...choice.choice,
-          ...(several ? { attempts: several.count, models: several.models } : {}) }));
+          ...(several ? { attempts: several.count, models: several.models } : {}),
+          ...(playbookId ? { playbook_id: playbookId, ...(fresh ? { fresh: true } : {}) } : {}) }));
         files.clear();
         setPrompt("");
+        setPlaybookId(null);
         setCarryOn(false);
         opts.done();
         return;
@@ -269,6 +273,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         ...limits,
         ...choice.choice,
         ...(files.ids.length ? { attachments: files.ids } : {}),
+        ...(playbookId ? { playbook_id: playbookId } : {}),
       };
       const run = several
         ? (await attemptsApi.start(sb.id, { ...common, ...several, ...(fresh ? { fresh: true } : {}) })).group
@@ -279,6 +284,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         });
       files.clear();
       setPrompt("");
+      setPlaybookId(null);
       setFresh(false);
       opts.done();
       onStarted(run);
@@ -329,6 +335,20 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
             <Icon name="clear" size={14} />
           </button>
         </div>
+      )}
+      {!continuing && (
+        <PlaybookPicker value={playbookId} prompt={prompt} disabled={!!blocked} onPrompt={setPrompt}
+          onClear={() => setPlaybookId(null)}
+          onPick={(c) => {
+            setPlaybookId(c.playbook.id);
+            setPrompt(c.prompt);
+            setMode(c.mode);
+            setMinutes(c.timeout_minutes ?? "");
+            setTurns(c.max_turns ?? "");
+            setFresh(c.fresh);
+            if (c.model) opts.setModel(c.model);
+            if (c.effort) opts.setEffort(c.effort);
+          }} />
       )}
       <label htmlFor="prompt" className="visually-hidden">Task for the agent</label>
       <textarea id="prompt" ref={inputRef} className="input composer-input" rows={4} maxLength={20000}
@@ -669,6 +689,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
           {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}
           {run.pushed && <span className="pushed">pushed</span>}
+          <RunOrigin run={run} />
           <span>run {run.id}</span>
         </div>
         {!active && <ReviewBar run={run} where="runs" onChange={(r) => { setRun(r); onChange(r); }} />}

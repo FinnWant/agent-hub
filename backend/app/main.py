@@ -672,6 +672,7 @@ class StartRun(BaseModel):
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
     model: str | None = Field(default=None, max_length=80)  # None: the configured default
     effort: str | None = Field(default=None, max_length=10)
+    playbook_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # the prompt came from it
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
@@ -723,11 +724,14 @@ async def tidy_apply(sandbox_id: str, body: TidyBody, _: Admin, request: Request
 
 @app.post("/api/sandboxes/{sandbox_id}/runs", status_code=201)
 async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request, runs: Runs) -> dict:
+    if body.playbook_id:
+        runs.playbooks.get(body.playbook_id)
     run = await asyncio.to_thread(
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
-        mission=body.mode == "mission", attachments=body.attachments, model=body.model, effort=body.effort)
+        mission=body.mode == "mission", attachments=body.attachments, model=body.model, effort=body.effort,
+        playbook_id=body.playbook_id)
     runs.launch(run)
     return run_out(run)
 
@@ -744,6 +748,8 @@ class QueueTask(BaseModel):
     mode: str = Field(default="single", pattern=r"^(single|mission)$")
     attempts: int | None = Field(default=None, ge=1, le=10)  # more than 1: attempts (attempts.py)
     models: list[Annotated[str | None, Field(max_length=80)]] | None = Field(default=None, max_length=10)
+    fresh: bool = False
+    playbook_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")
 
 
 class QueueState(BaseModel):
@@ -831,7 +837,8 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
                    continue_previous=body.continue_previous, ip=auth.client_ip(request),
                    attachments=body.attachments, model=body.model, effort=body.effort, mode=body.mode,
-                   attempts=body.attempts, models=body.models)
+                   attempts=body.attempts, models=body.models,
+                   fresh=body.fresh, playbook_id=body.playbook_id)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 
