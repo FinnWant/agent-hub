@@ -13,6 +13,9 @@ import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
+import { RunChips, RunOptionsButton, RunOptionsPanel, optionsBody, useRunOptions } from "./AttemptsOptions";
+import { AttemptOf, AttemptsPanel } from "./AttemptsPanel";
+import { attemptsApi } from "../lib/attempts";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -82,13 +85,25 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   // A fresh run of the same task: same prompt, agent and limits, new branch from the base.
   const rerun = async (run: Run) => {
     try {
-      started(await api.startRun(sb.id, {
+      const same = {
         prompt: run.prompt,
-        runner: run.runner,
         ...(run.built_on ? { build_on: run.built_on } : { fresh: true }),
-        ...(run.role === "lead" ? { mode: "mission" as const } : {}),
         timeout_minutes: Math.max(1, Math.round(run.timeout / 60)),
         max_turns: run.max_turns,
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
+      };
+      if (run.role === "attempts") {
+        const { attempts } = await attemptsApi.get(run.id);
+        const models = attempts.map((a) => a.model ?? null);
+        started((await attemptsApi.start(sb.id, { ...same, count: attempts.length,
+          ...(models.some(Boolean) ? { models } : {}) })).group);
+        return;
+      }
+      started(await api.startRun(sb.id, {
+        ...same,
+        runner: run.runner,
+        ...(run.role === "lead" ? { mode: "mission" as const } : {}),
       }));
     } catch (e) {
       const err = e as ApiError;
@@ -147,7 +162,9 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
                 {r.built_on && ` · builds on ${r.built_on.slice(0, 6)}`}
                 {r.verify && ` · checks ${r.verify === "passed" ? "pass" : "fail"}`}
                 {r.cost_usd != null && ` · $${r.cost_usd.toFixed(2)}`}
+                {r.review === "pick" && <span className="run-item-pick"> · pick one</span>}
               </span>
+              <span className="run-item-chips"><RunChips run={r} /></span>
             </button>
           ))}
         </div>
@@ -156,10 +173,12 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
         {current ? (
           <RunView key={current.id} initial={current} system={system}
             onChange={(run) => setRuns((rs) => rs?.map((r) => (r.id === run.id ? run : r)) ?? rs)}
-            onContinue={active || current.role === "builder" ? undefined : setContinuing}
-            onRerun={active || sb.state !== "running" || current.role === "builder" ? undefined : rerun}
+            onContinue={active || current.role === "builder" || current.role === "attempt"
+              || (current.role === "attempts" && !current.commit_sha) ? undefined : setContinuing}
+            onRerun={active || sb.state !== "running" || current.role === "builder" || current.role === "attempt"
+              ? undefined : rerun}
             onOpen={setSelected}
-            canPr={pushable && current.role !== "builder"} />
+            canPr={pushable && current.role !== "builder" && current.role !== "attempt"} />
         ) : (
           <div className="card empty" style={{ height: "100%", justifyContent: "center" }}>
             <h2>Give the agent a task</h2>
@@ -201,12 +220,18 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const agent = system?.agent;
   const files = useAttachments(system);
   const [dragging, setDragging] = useState(false);
+  const opts = useRunOptions(sb.id, sb.memory);
 
   const blocked = sb.state !== "running" ? "Start the sandbox to run the agent."
     : agent && !agent.claude_token ? "No Claude token is set on the server (python -m app.set_secret claude)."
     : null;
   // While a run is going, new tasks join the queue and start when it ends.
   const queueing = !!busyRun;
+  const attemptsBlocked = continuing || (queueing && carryOn)
+    ? "Attempts each start from the latest work or the base branch, so they can't continue a run."
+    : mode === "mission" && !queueing ? "Missions and attempts don't combine: a mission already splits the work across builders."
+    : null;
+  const choice = optionsBody(opts, !attemptsBlocked);
 
   const submit = async () => {
     if (!prompt.trim() || blocked || busy) return;
@@ -225,24 +250,34 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
       ...(turns ? { max_turns: Number(turns) } : {}),
     };
     try {
+      const several = choice.count > 1 ? { count: choice.count, ...(choice.models ? { models: choice.models } : {}) } : null;
       if (queueing) {
-        onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
-          ...(files.ids.length ? { attachments: files.ids } : {}) }));
+        onQueued(await attemptsApi.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
+          ...(files.ids.length ? { attachments: files.ids } : {}), ...choice.choice,
+          ...(several ? { attempts: several.count, models: several.models } : {}) }));
         files.clear();
         setPrompt("");
         setCarryOn(false);
+        opts.done();
         return;
       }
-      const run = await api.startRun(sb.id, {
+      const common = {
         prompt: prompt.trim(),
         ...limits,
-        ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
-        ...(mode === "mission" && !continuing ? { mode } : {}),
+        ...choice.choice,
         ...(files.ids.length ? { attachments: files.ids } : {}),
-      });
+      };
+      const run = several
+        ? (await attemptsApi.start(sb.id, { ...common, ...several, ...(fresh ? { fresh: true } : {}) })).group
+        : await api.startRun(sb.id, {
+          ...common,
+          ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
+          ...(mode === "mission" && !continuing ? { mode } : {}),
+        });
       files.clear();
       setPrompt("");
       setFresh(false);
+      opts.done();
       onStarted(run);
     } catch (e) {
       const err = e as ApiError;
@@ -359,10 +394,12 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
           </label>
         </div>
       )}
+      <RunOptionsPanel opts={opts} blocked={attemptsBlocked} />
       {(error || blocked) && <p className={error ? "composer-error" : "composer-note"}>{error ?? blocked}</p>}
       <div className="composer-foot">
         <div className="composer-tools">
           <AttachButton onFiles={files.add} disabled={!!blocked} />
+          <RunOptionsButton opts={opts} attemptsOk={!attemptsBlocked} />
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdvanced((a) => !a)}
             aria-expanded={advanced}>
             {minutes || defMin} min · {turns || defTurns} turns
@@ -370,7 +407,8 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         </div>
         <button className="btn btn-primary" onClick={submit}
           disabled={!prompt.trim() || !!blocked || busy || files.uploading}>
-          {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue" : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
+          {busy ? (queueing ? "Adding…" : "Starting…") : queueing ? "Add to queue"
+            : choice.count > 1 ? `Run ${choice.count} attempts` : "Run agent"} <Kbd>{SUBMIT_KEY}</Kbd>
         </button>
       </div>
     </div>
@@ -410,6 +448,7 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
             <span className="run-queue-prompt" title={t.prompt}>
               {t.prompt.split("\n")[0]}
               {t.continue_previous && <span className="muted"> · continues the run before</span>}
+              {(t.attempts ?? 1) > 1 && <span className="muted"> · {t.attempts} attempts</span>}
               {!!t.attachments?.length && (
                 <span className="muted"> · {t.attachments.length} file{t.attachments.length === 1 ? "" : "s"}</span>
               )}
@@ -579,6 +618,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
             </span>
           )}
           {turnsUsed != null && <span className="mono muted">{turnsUsed}/{run.max_turns} turns</span>}
+          <RunChips run={run} />
           <span className="spacer" />
           {conn !== "live" && active && <span className="muted" style={{ fontSize: 12 }}>reconnecting…</span>}
           {!active && onContinue && run.base_branch && run.runner === "claude-code" && (
@@ -618,6 +658,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
             <button type="button" className="link-button" onClick={() => onOpen?.(run.lead_run_id!)}>Open the lead's run</button>
           </p>
         )}
+        <AttemptOf run={run} onOpen={onOpen} />
         <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }} />
         {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
         <AttachmentList items={run.attachments} />
@@ -628,11 +669,14 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           <span>run {run.id}</span>
         </div>
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}
-        {!active && run.report && (
+        {!active && run.report && !(run.role === "attempts" && !run.commit_sha) && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
         <TeamStrip events={events} active={active} />
         {run.role === "lead" && <MissionPanel run={run} active={active} events={events} onOpen={onOpen} />}
+        {run.role === "attempts" && (
+          <AttemptsPanel group={run} active={active} onOpen={onOpen} onChange={(r) => { setRun(r); onChange(r); }} />
+        )}
         <Timeline events={events} run={run} />
       </header>
       <LogBar prefs={prefs} update={updatePrefs} viewRef={viewRef} headRef={headRef} />

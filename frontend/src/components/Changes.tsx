@@ -3,6 +3,8 @@ import { Diff, Hunk, parseDiff, type FileData } from "react-diff-view";
 import "react-diff-view/style/index.css";
 import { api, type Run, type RunDiff, type Sandbox } from "../lib/api";
 import { ago } from "../lib/format";
+import { attemptsApi, modelLabel } from "../lib/attempts";
+import { useQuery } from "../lib/router";
 import { RunBadge } from "./Runs";
 
 type View = "unified" | "split";
@@ -10,14 +12,18 @@ type View = "unified" | "split";
 /** Review a run: its branch against the point where it left the base branch. */
 export default function Changes({ sb }: { sb: Sandbox }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
+  // ?run= opens that run's changes (an attempt's, from its group's comparison).
+  const [runId, setRunId] = useState<string | null>(useQuery().get("run"));
   const [diff, setDiff] = useState<RunDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>(() => (window.innerWidth > 1100 ? "split" : "unified"));
 
   useEffect(() => {
-    api.runs(sb.id).then((rs) => {
-      const reviewable = rs.filter((r) => r.commit_sha);
+    api.runs(sb.id).then(async (rs) => {
+      // Attempts aren't in the run list: each follows its group.
+      const attempts = await Promise.all(rs.map((r) => (r.role === "attempts"
+        ? attemptsApi.get(r.id).then((g) => g.attempts, () => [] as Run[]) : Promise.resolve([] as Run[]))));
+      const reviewable = rs.flatMap((r, i) => [r, ...attempts[i]]).filter((r) => r.commit_sha);
       setRuns(reviewable);
       setRunId((cur) => cur ?? reviewable[0]?.id ?? null);
     }).catch((e) => setError((e as Error).message));
@@ -61,6 +67,7 @@ export default function Changes({ sb }: { sb: Sandbox }) {
         <select id="run-pick" className="input changes-select" value={runId ?? ""} onChange={(e) => setRunId(e.target.value)}>
           {runs?.map((r) => (
             <option key={r.id} value={r.id}>
+              {r.role === "attempt" && `↳ Attempt ${r.attempt}${r.model ? ` (${modelLabel(r.model)})` : ""} · `}
               {r.prompt.split("\n")[0].slice(0, 70)} · {ago(r.created_at)}
             </option>
           ))}
