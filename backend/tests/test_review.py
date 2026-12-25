@@ -497,6 +497,15 @@ def test_pick_and_builders_are_left_to_their_features(admin, runs):
         assert r.status_code == 409 and "attempts" in r.json()["detail"]
 
 
+def test_an_attempt_is_picked_not_reviewed(admin, runs):
+    sb = make_sandbox(admin)
+    done = finished(admin, sb["id"])
+    runs.db.update_run(runs.get(done["id"]), role="attempt", group_id="g" * 12)
+    for action in ("merge", "discard", "send", "reopen"):
+        r = admin.post(f"/api/runs/{done['id']}/review/{action}", json={}, headers=CSRF)
+        assert r.status_code == 409 and "Pick this attempt" in r.json()["detail"]
+
+
 def test_where_and_prompt_wording():
     c = {"path": "a.py", "start_side": "new", "start_line": 5, "end_side": "new", "end_line": 5}
     assert where(c) == "`a.py`, line 5"

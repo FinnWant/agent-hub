@@ -221,6 +221,8 @@ class Reviews:
         run = self.m.get(run_id)
         if run.role == "builder":
             raise InvalidTransition("A builder's work is merged by its mission's lead")
+        if run.role == "attempt":
+            raise InvalidTransition("Pick this attempt in its group first; the group's run is the one reviewed")
         return run
 
     def _reviewable(self, run_id: str, action: str) -> Run:

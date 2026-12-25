@@ -84,9 +84,11 @@ export const REVIEW_LABEL: Record<ReviewState, string> = {
   pick: "Choose an attempt",
 };
 
-/** A finished run whose work can be reviewed: it left commits on a branch that still exists. */
+/** A finished run whose work can be reviewed: it left commits on a branch that still exists.
+ * An attempt is picked in its group instead, and the group's run is reviewed. */
 export function reviewable(run: Run): boolean {
-  return !["queued", "running"].includes(run.state) && run.role !== "builder" && !!run.commit_sha
+  return !["queued", "running"].includes(run.state) && run.role !== "builder" && run.role !== "attempt"
+    && !!run.commit_sha
     && !!run.branch && !run.tidied_at;
 }
 
