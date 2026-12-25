@@ -62,6 +62,12 @@ class FakeGitHub:
             self.opened.append(body)
             n = 100 + len(self.opened)
             return {"html_url": f"https://github.com/example/playground/pull/{n}", "number": n}
+        if method == "PATCH" and seg[0] == "pulls" and len(seg) == 2:
+            self.prs[int(seg[1])]["state"] = body["state"]
+            return self.prs[int(seg[1])]
+        if method == "PUT" and seg[0] == "pulls" and seg[2:] == ["merge"]:
+            self.prs[int(seg[1])].update(state="closed", merged=True)
+            return {"merged": True, "sha": "m" * 40}
         if seg[0] == "pulls" and len(seg) == 2:
             return self.prs[int(seg[1])]
         if seg[0] == "pulls" and seg[2] == "reviews":
@@ -330,6 +336,38 @@ def test_a_closed_pull_request_marks_the_run_discarded(admin, runs, gh):
     fresh = runs.db.get_run(run.id)
     assert fresh.review == "discarded" and fresh.pr_state == "closed"
     assert any(a["action"] == "github.pr_check" for a in runs.db.list_audit(limit=50))
+
+
+def test_merging_in_kiln_marks_the_fixes_merged_too(admin, runs, gh):
+    sb, run = pr_run(admin, runs, gh)
+    failing(gh, run.commit_sha)
+    look(admin, runs)
+    fix = wait_for(lambda: [r for r in fix_runs(runs, run) if r.state == "succeeded" and r.pushed])[0]
+    assert fix.review == "ready"
+    gh.prs[12] = {**pr(fix.commit_sha, run.branch), "mergeable": True, "mergeable_state": "clean"}
+    r = admin.post(f"/api/runs/{run.id}/review/merge", json={}, headers=CSRF)
+    assert r.status_code == 200, r.text
+    assert runs.db.get_run(fix.id).review == "merged"
+    assert runs.db.get_run(run.id).pr_state == "merged"
+
+
+def test_closing_in_kiln_drops_the_queued_fix(admin, runs, gh):
+    sb, run = pr_run(admin, runs, gh)
+    admin.patch(f"/api/sandboxes/{sb['id']}/queue", json={"paused": True}, headers=CSRF)
+    failing(gh, run.commit_sha)
+    look(admin, runs)
+    assert len(fixes(runs, run)) == 1
+    r = admin.post(f"/api/runs/{run.id}/review/discard", json={"close_pr": True}, headers=CSRF)
+    assert r.status_code == 200, r.text
+    assert gh.prs[12]["state"] == "closed" and not fixes(runs, run)
+
+
+def test_a_discarded_run_gets_no_fixes_while_its_pull_request_stays_open(admin, runs, gh):
+    _, run = pr_run(admin, runs, gh)
+    admin.post(f"/api/runs/{run.id}/review/discard", json={}, headers=CSRF)
+    failing(gh, run.commit_sha)
+    look(admin, runs)
+    assert not fixes(runs, run) and not fix_runs(runs, run) and runs.db.get_run(run.id).pr_state == "open"
 
 
 def test_commits_from_elsewhere_stop_the_fixes(admin, runs, gh):

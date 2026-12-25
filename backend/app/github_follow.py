@@ -371,6 +371,8 @@ class Follower:
         self.save(run.id, head_sha=sha, checks=checks, outside=int(latest is None and not busy), error=None)
         if not sb.follow_prs or latest is None:
             return  # commits from elsewhere: a fix continuing Kiln's branch couldn't be pushed
+        if run.review == "discarded":
+            return  # the owner set this work aside, though its pull request stays open
         row = self.row(run.id)
         need_ci = checks == "failing" and not self.handled(run.id, "checks", sha)
         updated = str(pr.get("updated_at") or "")
@@ -423,6 +425,23 @@ class Follower:
             except NotFound:
                 pass  # it started meanwhile: its push finds the branch merged or gone
         self.db.audit("github", f"github.pr_{state}", sb.id, detail={"run": run.id, "pr": run.pr_url})
+
+    async def ended_in_kiln(self, run: Run) -> None:
+        """The owner merged or closed `run`'s pull request from the review bar. That stops the
+        polling, so its other runs and queued fixes follow here, as if it had been seen on GitHub."""
+        orig = self.original(run)
+        if orig is None or not orig.pr_url or run.pr_state not in ("merged", "closed"):
+            return
+        sb = self.db.get_sandbox(orig.sandbox_id)
+        if sb is None:
+            return
+        todo = Todo()
+        lock = self._locks.setdefault(orig.id, asyncio.Lock())
+        async with lock:
+            self.db.update_run(orig, pr_state=run.pr_state)
+            await asyncio.to_thread(self._ended, orig, sb, run.pr_state, todo)
+        for rid in todo.cancel:
+            await self.m.cancel(rid, "github", reason="cancelled")
 
     def _gave_up(self, run: Run, sb: Sandbox, number: int, limit: int) -> None:
         self.db.audit("github", "github.pr_gave_up", sb.id, detail={"run": run.id, "pr": run.pr_url, "fixes": limit})

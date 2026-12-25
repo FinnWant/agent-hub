@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app import auth
 from app.deps import Admin, Runs
+from app.github_follow import follower
 from app.review import MAX_CODE, MAX_COMMENT, MAX_NOTE, LineRef, reviews
 
 router = APIRouter()
@@ -92,12 +93,14 @@ async def send_back(run_id: str, _: Admin, request: Request, runs: Runs) -> dict
 @router.post("/api/runs/{run_id}/review/merge")
 async def merge(run_id: str, body: Merge, _: Admin, request: Request, runs: Runs) -> dict:
     out = await asyncio.to_thread(reviews(runs).merge, run_id, auth.client_ip(request), body.method)
+    await follower(runs).ended_in_kiln(runs.get(run_id))
     return {"run": _run_out(runs.get(run_id)), "message": out["message"], "carried": out["carried"]}
 
 
 @router.post("/api/runs/{run_id}/review/discard")
 async def discard(run_id: str, body: Discard, _: Admin, request: Request, runs: Runs) -> dict:
     out = await asyncio.to_thread(reviews(runs).discard, run_id, auth.client_ip(request), body.close_pr)
+    await follower(runs).ended_in_kiln(runs.get(run_id))
     return {"run": _run_out(runs.get(run_id)), "message": out["message"]}
 
 
