@@ -115,6 +115,13 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     }
   };
   const selected = picked ?? runs?.[0]?.id ?? null;
+  // On a phone the run list and composer come before the run, so a run opened from a link
+  // (Home, the board, a notification) is brought into view instead of being a long scroll away.
+  const mainRef = useRef<HTMLElement>(null);
+  const shownRun = !!picked && !!runs;
+  useEffect(() => {
+    if (shownRun && window.matchMedia("(max-width: 900px)").matches) mainRef.current?.scrollIntoView({ block: "start" });
+  }, [picked, shownRun]);
   const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at
     && r.review !== "merged" && r.review !== "discarded") ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
@@ -127,7 +134,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
   const current = runs?.find((r) => r.id === selected) ?? (linked?.id === selected ? linked : null);
 
   return (
-    <div className="runs">
+    <div className={`runs${picked ? " has-picked" : ""}`}>
       <aside className="runs-side">
         <Composer sb={sb} system={system} busyRun={active ?? null} continuing={continuing} latestWork={latestWork}
           onClearContinue={() => setContinuing(null)}
@@ -176,7 +183,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
           ))}
         </div>
       </aside>
-      <section className="runs-main">
+      <section className="runs-main" ref={mainRef}>
         {current ? (
           <RunView key={current.id} initial={current} system={system}
             onChange={(run) => setRuns((rs) => rs?.map((r) => (r.id === run.id ? run : r)) ?? rs)}
@@ -411,13 +418,13 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         <div className="composer-advanced">
           <label>
             Time limit
-            <input className="input mono" type="number" min={1} max={agent ? agent.run_timeout_max / 60 : 240}
+            <input className="input num" type="number" min={1} max={agent ? agent.run_timeout_max / 60 : 240}
               placeholder={`${defMin}`} value={minutes} onChange={(e) => setMinutes(e.target.value ? Number(e.target.value) : "")} />
             <span>min</span>
           </label>
           <label>
             Turns
-            <input className="input mono" type="number" min={1} max={500} placeholder={`${defTurns}`} value={turns}
+            <input className="input num" type="number" min={1} max={500} placeholder={`${defTurns}`} value={turns}
               onChange={(e) => setTurns(e.target.value ? Number(e.target.value) : "")} />
           </label>
         </div>
@@ -515,6 +522,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
   const [cancelling, setCancelling] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [details, setDetails] = useState(false);
   const openPr = async () => {
     setOpening(true);
     try {
@@ -633,53 +641,52 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
       style={prefs.head != null ? ({ "--head-max": `${prefs.head}px` } as CSSProperties) : undefined}>
       <header className="run-head" ref={headRef}>
         <div className="run-head-top">
-          <RunBadge state={run.state} />
-          {run.verify && <CheckBadge passed={run.verify === "passed"} rounds={run.verify_attempts} />}
-          <span className="mono muted">{duration(run, now)}</span>
-          {run.usage ? (
-            <span className="mono muted" title={usageTitle(run)}>
-              ≈${run.usage.cost.toFixed(2)}{run.budget_usd ? ` of $${run.budget_usd.toFixed(2)}` : ""}
-            </span>
-          ) : costUsd != null && <span className="mono muted" title="Estimated by Claude Code">${costUsd.toFixed(3)}</span>}
-          {run.usage && run.usage.context > 0 && (
-            <span className="mono muted" title={`Prompt size of the last ${run.usage.model} call`}>
-              {Math.round(run.usage.context / 1000)}k context
-            </span>
-          )}
-          {turnsUsed != null && <span className="mono muted">{turnsUsed}/{run.max_turns} turns</span>}
-          <RunChips run={run} />
-          <span className="spacer" />
-          {conn !== "live" && active && <span className="muted" style={{ fontSize: 12 }}>reconnecting…</span>}
-          {!active && onContinue && run.base_branch && run.runner === "claude-code" && (
-            <button className="btn btn-sm" onClick={() => onContinue(run)}
-              title="Start a new run on top of this one's branch, in the same agent session">
-              Continue
+          <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }}
+            actions={<>
+              {conn !== "live" && active && <span className="muted run-reconnecting">reconnecting…</span>}
+              {!active && run.pr_url && (
+                <a className="btn btn-sm" href={run.pr_url} target="_blank" rel="noreferrer">
+                  Pull request <Icon name="external" size={14} />
+                </a>
+              )}
+              {active && (
+                <button className="btn btn-danger btn-sm" onClick={cancel} disabled={cancelling}>
+                  <Icon name="stop" size={14} /> {cancelling ? "Cancelling…" : "Stop run"}
+                </button>
+              )}
+            </>}
+            more={[
+              !active && onContinue && !!run.base_branch && run.runner === "claude-code" && {
+                label: "Continue", hint: "A new run on this branch, in the same agent session", onSelect: () => onContinue(run),
+              },
+              !active && !run.pr_url && canPr && !!run.commit_sha && {
+                label: opening ? "Opening pull request…" : "Open pull request", disabled: opening,
+                hint: run.verify === "failed" ? "Its checks fail; the pull request says so" : `Into ${run.base_branch}`,
+                onSelect: openPr,
+              },
+              !active && onRerun && {
+                label: rerunning ? "Starting…" : "Rerun", disabled: rerunning, hint: "The same task from scratch, on a new branch",
+                onSelect: async () => { setRerunning(true); try { await onRerun(run); } finally { setRerunning(false); } },
+              },
+            ]} />
+          <div className="run-facts">
+            <RunBadge state={run.state} />
+            {run.verify && <CheckBadge passed={run.verify === "passed"} rounds={run.verify_attempts} />}
+            {run.branch && <span className="mono run-branch" title={run.commit_sha ?? undefined}>{run.branch}{run.base_branch ? ` → ${run.base_branch}` : ""}</span>}
+            <span className="num">{duration(run, now)}</span>
+            {run.usage ? (
+              <span className="num" title={usageTitle(run)}>
+                ≈${run.usage.cost.toFixed(2)}{run.budget_usd ? ` of $${run.budget_usd.toFixed(2)}` : ""}
+              </span>
+            ) : costUsd != null && <span className="num" title="Estimated by Claude Code">${costUsd.toFixed(3)}</span>}
+            {turnsUsed != null && <span className="num">{turnsUsed}/{run.max_turns} turns</span>}
+            {run.pushed && <span className="run-pushed">pushed</span>}
+            <RunChips run={run} />
+            <button type="button" className="link-button run-details-toggle" aria-expanded={details}
+              onClick={() => setDetails((d) => !d)}>
+              {details ? "Hide details" : "Details"}
             </button>
-          )}
-          {!active && run.pr_url && (
-            <a className="btn btn-sm" href={run.pr_url} target="_blank" rel="noreferrer">
-              Pull request <Icon name="external" size={14} />
-            </a>
-          )}
-          {!active && !run.pr_url && canPr && run.commit_sha && (
-            <button className="btn btn-sm" onClick={openPr} disabled={opening}
-              title={run.verify === "failed" ? "Its checks fail; the pull request says so"
-                : `Push ${run.branch} if needed and open a pull request into ${run.base_branch}`}>
-              {opening ? "Opening…" : "Open PR"}
-            </button>
-          )}
-          {!active && onRerun && (
-            <button className="btn btn-sm" disabled={rerunning}
-              onClick={async () => { setRerunning(true); try { await onRerun(run); } finally { setRerunning(false); } }}
-              title="Run the same task again from scratch, on a new branch from the base">
-              {rerunning ? "Starting…" : "Rerun"}
-            </button>
-          )}
-          {active && (
-            <button className="btn btn-danger btn-sm" onClick={cancel} disabled={cancelling}>
-              <Icon name="stop" size={14} /> {cancelling ? "Cancelling…" : "Cancel"}
-            </button>
-          )}
+          </div>
         </div>
         {run.role === "builder" && run.lead_run_id && (
           <p className="mission-builder-of">
@@ -688,16 +695,22 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           </p>
         )}
         <AttemptOf run={run} onOpen={onOpen} />
-        <RunTitle run={run} active={active} onUpdated={(r) => { setRun(r); onChange(r); }} />
-        {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
-        <AttachmentList items={run.attachments} />
-        <div className="run-meta mono">
-          {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
-          {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}
-          {run.pushed && <span className="pushed">pushed</span>}
-          <RunOrigin run={run} />
-          <span>run {run.id}</span>
-        </div>
+        {details && (
+          <div className="run-details">
+            {(run.title || run.prompt.trim() !== runTitle(run)) && <RunPrompt text={run.prompt} />}
+            <AttachmentList items={run.attachments} />
+            <div className="run-meta">
+              {run.commit_sha && <span>Commit <span className="mono" title={run.commit_sha}>{run.commit_sha.slice(0, 10)}</span></span>}
+              {run.usage && run.usage.context > 0 && (
+                <span className="num" title={`Prompt size of the last ${run.usage.model} call`}>
+                  {Math.round(run.usage.context / 1000)}k context
+                </span>
+              )}
+              <RunOrigin run={run} />
+              <span>Run <span className="mono">{run.id}</span></span>
+            </div>
+          </div>
+        )}
         <PullRequestStatus run={run} onOpen={onOpen} />
         {!active && <ReviewBar run={run} where="runs" onChange={(r) => { setRun(r); onChange(r); }} />}
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}

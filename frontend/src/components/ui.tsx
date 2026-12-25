@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { SandboxState } from "../lib/api";
 
 const STATE_LABEL: Record<SandboxState, string> = {
@@ -151,6 +151,8 @@ const paths = {
   file: "M4 2.5h5l3 3v8H4zM9 2.5v3h3",
   board: "M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z",
   clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.5V8l2.5 1.5",
+  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
+  info: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 7.5v3.5M8 5h.01",
 };
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: number }) {
@@ -159,5 +161,73 @@ export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: num
       stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths[name]} />
     </svg>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  /** Why it's off, or what it does when that isn't obvious from the label. */
+  hint?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  onSelect?: () => void;
+  href?: string;
+}
+
+/**
+ * A labelled "More" button that opens a short list of actions: the secondary actions of a page
+ * live here, with words, instead of as a row of bare icons.
+ */
+export function Menu({ label = "More", items }: { label?: string; items: (MenuItem | false | null | undefined)[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = items.filter(Boolean) as MenuItem[];
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>(".menu-button")?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus();
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  if (!shown.length) return null;
+  const onListKey = (e: ReactKeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const all = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item:not(:disabled)") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    all[(at + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+  };
+  return (
+    <div className="menu" ref={ref}>
+      <button type="button" className="btn btn-sm menu-button" aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)} title={`${label} actions`}>
+        <Icon name="more" size={14} /> {label}
+      </button>
+      {open && (
+        <div className="menu-list" role="menu" onKeyDown={onListKey}>
+          {shown.map((it) => it.href ? (
+            <a key={it.label} role="menuitem" className="menu-item" href={it.href} target="_blank" rel="noreferrer"
+              onClick={() => setOpen(false)}>
+              <span>{it.label}</span>{it.hint && <small>{it.hint}</small>}
+            </a>
+          ) : (
+            <button key={it.label} type="button" role="menuitem" disabled={it.disabled}
+              className={`menu-item${it.danger ? " menu-item-danger" : ""}`}
+              onClick={() => { setOpen(false); it.onSelect?.(); }}>
+              <span>{it.label}</span>{it.hint && <small>{it.hint}</small>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

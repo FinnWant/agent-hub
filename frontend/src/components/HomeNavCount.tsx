@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { boardApi } from "../lib/board";
-import { NEEDS_YOU_EVENT } from "./Requests";
+import { NEEDS_YOU_EVENT, usePendingRequests } from "./Requests";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
 import "../styles/board.css";
 
 /**
- * The Board nav item's number: runs ready for review. Open requests aren't added in: Needs you,
- * right below, already counts them with its own badge, and a sum would make the two disagree.
+ * The Home nav item's number: everything that waits on the owner, open requests and runs ready
+ * for review, the same total Home's "Needs you" section shows. Only Home has a badge, so no two
+ * numbers in the sidebar can disagree.
  */
-export default function BoardNavCount() {
+export default function HomeNavCount() {
+  const { items } = usePendingRequests();
   const [ready, setReady] = useState(0);
   const load = useCallback(() => {
     boardApi.counts().then((c) => setReady(c.ready)).catch(() => {});
@@ -27,10 +29,11 @@ export default function BoardNavCount() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
-  if (ready === 0) return null;
+  const n = items.length + ready;
+  if (n === 0) return null;
   return (
-    <span className="count count-board" aria-label={`${ready} ready for review`} title={`${ready} ready for review`}>
-      {ready}
+    <span className="count count-attention" aria-label={`${n} need you`} title={`${n} need you`}>
+      {n}
     </span>
   );
 }

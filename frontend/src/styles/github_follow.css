@@ -40,7 +40,7 @@
 }
 
 .gh-link:hover {
-  color: var(--text-accent);
+  text-decoration: underline;
 }
 
 .gh-link:focus-visible {

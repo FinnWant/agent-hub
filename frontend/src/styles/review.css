@@ -14,8 +14,8 @@
 }
 
 .review-tag-ready {
-  background: var(--status-info-subtle);
-  color: var(--status-info);
+  background: var(--status-review-subtle);
+  color: var(--status-review);
 }
 
 .review-tag-changes {
@@ -145,7 +145,7 @@
 
 .kiln-diff .diff-line-btn:hover {
   color: var(--text-primary);
-  background: var(--accent-subtle);
+  background: var(--status-review-subtle);
 }
 
 .kiln-diff .diff-line-btn:focus-visible {
@@ -154,7 +154,7 @@
 }
 
 .kiln-diff .diff-line-btn.has-comments {
-  color: var(--text-accent);
+  color: var(--status-review);
   font-weight: 600;
 }
 
@@ -182,7 +182,7 @@
   max-width: 760px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
-  border-left: 2px solid var(--accent);
+  border-left: 2px solid var(--status-review);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
 }
@@ -208,8 +208,8 @@
 .review-comment-state {
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-xs);
-  background: var(--accent-subtle);
-  color: var(--text-accent);
+  background: var(--status-review-subtle);
+  color: var(--status-review);
 }
 
 .review-comment-state.is-sent {
@@ -237,7 +237,7 @@
   gap: var(--space-2);
   max-width: 760px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-accent);
+  border: 1px solid rgb(168 139 250 / 0.45);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
 }

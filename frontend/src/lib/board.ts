@@ -136,12 +136,12 @@ export function defaultColumn(board: Board): ColumnId {
   return "running";
 }
 
-export type Tone = "info" | "warning" | "success" | "danger" | "idle";
+export type Tone = "info" | "warning" | "success" | "danger" | "idle" | "review";
 
 export const COLUMN_TONE: Record<ColumnId, Tone> = {
   running: "info",
   needs_you: "warning",
-  ready: "success",
+  ready: "review",
   failed: "danger",
   done: "idle",
 };
@@ -152,8 +152,8 @@ export function cardStatus(card: Card): { label: string; tone: Tone } {
   if (card.kind === "request") return { label: REQUEST_LABEL[card.request_kind] ?? "Request", tone: "warning" };
   if (card.state === "queued") return { label: "Starting", tone: "info" };
   if (card.state === "running") return card.needs_you ? { label: "Waiting on you", tone: "warning" } : { label: "Running", tone: "info" };
-  if (card.review === "pick") return { label: "Pick one", tone: "success" };
-  if (card.review === "ready") return { label: "Ready", tone: "success" };
+  if (card.review === "pick") return { label: "Pick one", tone: "review" };
+  if (card.review === "ready") return { label: "Ready for review", tone: "review" };
   if (card.review === "merged") return { label: "Merged", tone: "idle" };
   if (card.review === "discarded") return { label: "Discarded", tone: "idle" };
   if (card.review === "changes") return { label: "Changes asked", tone: "idle" };

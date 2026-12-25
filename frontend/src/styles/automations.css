@@ -177,7 +177,7 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-inset);
-  font: var(--text-sm) / 1.55 var(--font-mono);
+  font: var(--text-sm) / 1.55 var(--font-sans);
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -342,7 +342,8 @@
 }
 
 .auto-presets .btn[aria-pressed="true"] {
-  border-color: var(--border-accent);
+  border-color: var(--border-strong);
+  background: var(--bg-active);
   color: var(--text-primary);
 }
 

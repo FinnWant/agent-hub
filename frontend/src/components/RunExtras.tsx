@@ -123,7 +123,8 @@ export function ReportCard({ run, onChange, onContinue }: {
   return (
     <section className="report" aria-label="Handoff report">
       <div className="report-facts">
-        {facts.map((t) => <span key={t} className="mono">{t}</span>)}
+        <h3 className="report-title">What the agent did</h3>
+        {facts.map((t) => <span key={t} className="num">{t}</span>)}
       </div>
       {sections.length > 0 ? (
         <div className="report-sections">

@@ -128,7 +128,7 @@ export default function Files({ sb }: { sb: Sandbox }) {
             <div className="files-bar">
               <span className="mono files-path">{selected}</span>
               <span className="spacer" />
-              {file && <span className="muted mono">{bytes(file.size)}</span>}
+              {file && <span className="muted num">{bytes(file.size)}</span>}
             </div>
             <FileBody file={file} />
           </>

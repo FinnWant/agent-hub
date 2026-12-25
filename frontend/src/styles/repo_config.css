@@ -109,8 +109,8 @@
 
 .rc-source-sandbox {
   border-color: transparent;
-  background: var(--accent-subtle);
-  color: var(--text-accent);
+  background: var(--bg-active);
+  color: var(--text-primary);
 }
 
 .rc-source-default {

@@ -54,7 +54,7 @@
   padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
-  font: 500 var(--text-xs) var(--font-mono);
+  font: 500 var(--text-xs) var(--font-sans);
   color: var(--text-secondary);
   background: var(--bg-raised);
   white-space: nowrap;
@@ -68,7 +68,7 @@
 }
 
 .run-item-pick {
-  color: var(--text-accent);
+  color: var(--status-review);
 }
 
 .attempts {
@@ -80,7 +80,7 @@
 }
 
 .attempts.is-picking {
-  border-color: var(--accent-muted);
+  border-color: rgb(168 139 250 / 0.4);
 }
 
 .attempts-head {

@@ -4,6 +4,8 @@ import { Icon } from "./ui";
 /** The name of a pillar page. */
 function label(path: string): string {
   const r = match(new URL(path, location.href).pathname);
+  if (r.name === "work") return "Home";
+  if (r.name === "board") return "Board";
   if (r.name === "needsYou") return "Needs you";
   if (r.name === "audit") return "Audit log";
   if (r.name === "automations") return "Automations";
@@ -11,12 +13,12 @@ function label(path: string): string {
 }
 
 /**
- * "Back to …": returns to the pillar page this one was reached from (Sandboxes, Needs you, the
- * audit log) in one step, skipping the tabs, runs and files opened since. With no in-app history
+ * "Back to …": returns to the pillar page this one was reached from (Home, Sandboxes, the board,
+ * the audit log) in one step, skipping the tabs, runs and files opened since. With no in-app history
  * (opened from a link or a notification) it goes to `fallback`. Visible in the installed app,
  * which has no browser back button.
  */
-export function BackLink({ fallback = "/", fallbackLabel = "Sandboxes" }: { fallback?: string; fallbackLabel?: string }) {
+export function BackLink({ fallback = "/sandboxes", fallbackLabel = "Sandboxes" }: { fallback?: string; fallbackLabel?: string }) {
   const prev = pillarPath();
   const text = prev ? label(prev) : fallbackLabel;
   return (

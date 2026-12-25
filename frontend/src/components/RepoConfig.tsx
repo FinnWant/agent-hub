@@ -3,6 +3,7 @@ import { api, type Sandbox } from "../lib/api";
 import { ago, clock } from "../lib/format";
 import { repoConfig, type ConfigSource, type EffectiveValue, type RepoConfig, type SetupRecord } from "../lib/repo_config";
 import { Icon, useToast } from "./ui";
+import { Info } from "./SettingParts";
 import "../styles/repo_config.css";
 
 const SOURCE: Record<ConfigSource, string> = {
@@ -78,12 +79,15 @@ export default function RepoConfigCards({ sb, onChanged }: { sb: Sandbox; onChan
       <section className="card checks-setting rc-card" aria-labelledby="rc-title">
         <div className="rc-head">
           <div>
-            <strong id="rc-title">Repository config <span className="mono rc-filename">kiln.toml</span></strong>
-            <p>
-              The repository can describe its setup and checks in <span className="mono">kiln.toml</span> on the base
-              branch, so every sandbox of it gets them. Kiln reads it when a run starts, never from an agent's branch.
-              A setting made here beats the file.
-            </p>
+            <h2 id="rc-title" className="rc-title">
+              Repository config <span className="mono rc-filename">kiln.toml</span>
+              <Info label="kiln.toml">
+                The repository can describe its setup and checks in kiln.toml on the base branch, so every sandbox of
+                it gets them. Kiln reads it when a run starts, never from an agent's branch. A setting made here beats
+                the file.
+              </Info>
+            </h2>
+            <p>Setup and checks the repository brings with it, and what runs use.</p>
           </div>
           <button className="btn btn-ghost rc-btn" type="button" disabled={busy !== null}
             onClick={() => act("reload", () => repoConfig.reload(sb.id),

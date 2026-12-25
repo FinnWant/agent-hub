@@ -61,7 +61,7 @@ function CardList({ cards, col, now }: { cards: Card[]; col: ColumnId; now: numb
       )}
       {next.length > 0 && (
         <>
-          <h3 className="bcol-sub">Up next<span className="mono">{next.length}</span></h3>
+          <h3 className="bcol-sub">Up next<span className="num">{next.length}</span></h3>
           <ul className="bcol-list">
             {next.map((c, i) => (
               <li key={`${c.kind}:${c.id}`}><BoardCard card={c} now={now} col={col} index={runs.length + i} /></li>
@@ -79,7 +79,7 @@ function ColumnFoot({ id, board }: { id: ColumnId; board: BoardData }) {
     <>
       {col.more && <p className="bcol-note">Showing the latest {col.count}.</p>}
       {id === "needs_you" && col.items.length > 0 && (
-        <p className="bcol-note">Answer in the run, or all together on <a href="/needs-you">Needs you</a>.</p>
+        <p className="bcol-note">Answer in the run, or all together on <a href="/">Home</a>.</p>
       )}
     </>
   );
@@ -129,9 +129,11 @@ function Columns({ board, now, filtered }: { board: BoardData; now: number; filt
             <header className="bcol-head">
               <span className="bcol-dot" aria-hidden />
               <h2 id={`bcol-${id}`}>{COLUMN_LABEL[id]}</h2>
-              <span className="bcol-count mono" aria-label={`${countLabel(id, board)} ${id === "running" ? "running" : "cards"}`}>
-                {countLabel(id, board)}
-              </span>
+              {!empty && (
+                <span className="bcol-count num" aria-label={`${countLabel(id, board)} ${id === "running" ? "running" : "cards"}`}>
+                  {countLabel(id, board)}
+                </span>
+              )}
               {id === "running" && (col.queued ?? 0) > 0 && (
                 <span className="bcol-extra muted">+{col.queued} up next</span>
               )}
@@ -170,9 +172,9 @@ function PhoneBoard({ board, now, filtered }: { board: BoardData; now: number; f
         {COLUMN_IDS.map((id) => (
           <button key={id} id={`btab-${id}`} type="button" role="tab" aria-selected={id === shown}
             aria-controls="board-panel" tabIndex={id === shown ? 0 : -1}
-            className={`btab btab-${COLUMN_TONE[id]}`} onClick={() => setTab(id)}>
+            className={`btab btab-${COLUMN_TONE[id]}${board.columns[id].count ? "" : " is-empty"}`} onClick={() => setTab(id)}>
             <span className="btab-label">{TAB_LABEL[id]}</span>
-            <span className="btab-count mono">{countLabel(id, board)}</span>
+            {board.columns[id].count > 0 && <span className="btab-count num">{countLabel(id, board)}</span>}
           </button>
         ))}
       </div>
@@ -283,7 +285,7 @@ export default function Board() {
           <Icon name="board" size={20} />
           <h2>Nothing on the board yet</h2>
           <p>When you start a run in any sandbox, it shows up here while it works, when it needs you and when it's ready for review.</p>
-          <a className="btn" href="/">Go to sandboxes</a>
+          <a className="btn" href="/sandboxes">Go to sandboxes</a>
         </div>
       ) : (
         <div className={`board-wrap${stale ? " is-stale" : ""}`} aria-busy={stale}>

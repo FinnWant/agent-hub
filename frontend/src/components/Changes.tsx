@@ -147,7 +147,7 @@ export default function Changes({ sb }: { sb: Sandbox }) {
       {run && review && <NotePanel runId={run.id} view={review} editable={editable} onChanged={reloadReview} />}
 
       {diff && (
-        <div className="changes-summary mono">
+        <div className="changes-summary num">
           <span>{diff.branch}</span>
           <span className="muted">vs {diff.base}</span>
           <span>{diff.files.length} file{diff.files.length === 1 ? "" : "s"}</span>
@@ -177,8 +177,8 @@ export default function Changes({ sb }: { sb: Sandbox }) {
                   <span className="mono diff-file-path">{f.path}</span>
                   {fd && fd.type !== "modify" && <span className="tag">{fd.type === "add" ? "new" : fd.type === "delete" ? "deleted" : fd.type}</span>}
                   <span className="spacer" />
-                  {f.added === null ? <span className="muted mono">binary</span> : (
-                    <span className="mono"><span className="add">+{f.added}</span> <span className="del">−{f.removed}</span></span>
+                  {f.added === null ? <span className="muted">binary</span> : (
+                    <span className="num"><span className="add">+{f.added}</span> <span className="del">−{f.removed}</span></span>
                   )}
                 </header>
                 {fd && fd.hunks.length > 0 && (

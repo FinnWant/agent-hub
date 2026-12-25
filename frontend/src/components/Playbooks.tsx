@@ -154,12 +154,12 @@ function PlaybookEditor({ initial, onClose, onSaved }: {
           <div className="auto-row">
             <div className="field">
               <label htmlFor={`${id}-min`}>Time limit (min)</label>
-              <input id={`${id}-min`} className="input mono" type="number" min={1} max={1440} placeholder="Default"
+              <input id={`${id}-min`} className="input num" type="number" min={1} max={1440} placeholder="Default"
                 value={f.timeout_minutes ?? ""} onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : null)} />
             </div>
             <div className="field">
               <label htmlFor={`${id}-turns`}>Turns</label>
-              <input id={`${id}-turns`} className="input mono" type="number" min={1} max={10000} placeholder="Default"
+              <input id={`${id}-turns`} className="input num" type="number" min={1} max={10000} placeholder="Default"
                 value={f.max_turns ?? ""} onChange={(e) => set("max_turns", e.target.value ? Number(e.target.value) : null)} />
             </div>
           </div>

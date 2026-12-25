@@ -143,8 +143,8 @@ function AttemptCard({ run, now, picking, busy, kept, onOpen, onPick }: {
         {run.effort && <span className="run-chip">{effortLabel(run.effort)} effort</span>}
       </div>
       <dl className="attempt-facts">
-        <div><dt>Time</dt><dd className="mono">{secs != null ? clock(secs) : "—"}</dd></div>
-        <div><dt>Cost</dt><dd className="mono">{cost != null ? `≈$${cost.toFixed(2)}` : "—"}</dd></div>
+        <div><dt>Time</dt><dd className="num">{secs != null ? clock(secs) : "—"}</dd></div>
+        <div><dt>Cost</dt><dd className="num">{cost != null ? `≈$${cost.toFixed(2)}` : "—"}</dd></div>
         <div>
           <dt>Checks</dt>
           <dd className={run.verify === "passed" ? "attempt-pass" : run.verify === "failed" ? "attempt-fail" : ""}>
@@ -153,7 +153,7 @@ function AttemptCard({ run, now, picking, busy, kept, onOpen, onPick }: {
         </div>
         <div>
           <dt>Changes</dt>
-          <dd className="mono">
+          <dd className="num">
             {f?.files != null && run.commit_sha ? (
               <>{f.files} file{f.files === 1 ? "" : "s"} <span className="add">+{f.insertions ?? 0}</span>{" "}
                 <span className="del">−{f.deletions ?? 0}</span></>

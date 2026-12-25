@@ -13,7 +13,7 @@ function subscribe(fn: () => void) {
 }
 
 /**
- * Each in-app history entry remembers the pillar page (one in the main navigation: Sandboxes,
+ * Each in-app history entry remembers the pillar page (one in the main navigation: Home, Sandboxes,
  * Needs you, the audit log) it was reached from, and how deep in the history that pillar's entry
  * is. "Back" then returns to the pillar in one step, however many tabs, runs and files were
  * opened since, instead of retracing each of them.
@@ -25,7 +25,7 @@ const entry = (): EntryState => (history.state as EntryState | null) ?? {};
 
 export function isPillar(path: string): boolean {
   const name = match(new URL(path, location.href).pathname).name;
-  return name === "home" || name === "audit" || name === "needsYou" || name === "board" || name === "automations";
+  return name === "work" || name === "home" || name === "audit" || name === "needsYou" || name === "board" || name === "automations";
 }
 
 /** Go to `path` (may include a query). Scrolls to the top only when the page itself changes. */
@@ -89,6 +89,7 @@ export function withQuery(params: Record<string, string | null>, path = location
 }
 
 export type Route =
+  | { name: "work" }
   | { name: "home" }
   | { name: "sandbox"; id: string; tab: string | null }
   | { name: "audit" }
@@ -98,7 +99,8 @@ export type Route =
   | { name: "notFound" };
 
 export function match(path: string): Route {
-  if (path === "/" || path === "/sandboxes") return { name: "home" };
+  if (path === "/") return { name: "work" };
+  if (path === "/sandboxes") return { name: "home" };
   if (path === "/audit") return { name: "audit" };
   if (path === "/needs-you") return { name: "needsYou" };
   if (path === "/board") return { name: "board" };

@@ -48,11 +48,11 @@ function RunBody({ card, now }: { card: RunCard; now: number }) {
       <span className="bcard-top">
         <Status card={card} />
         {active ? (
-          <span className="bcard-time mono" title={card.started_at ? `Started ${clock(card.started_at)}; time spent waiting on you isn't counted` : undefined}>
+          <span className="bcard-time num" title={card.started_at ? `Started ${clock(card.started_at)}; time spent waiting on you isn't counted` : undefined}>
             {elapsed(card, now)}
           </span>
         ) : (
-          <span className="bcard-time mono" title={clock(card.at)}>{ago(card.at)}</span>
+          <span className="bcard-time num" title={clock(card.at)}>{ago(card.at)}</span>
         )}
       </span>
       <span className="bcard-title">{card.title}</span>
@@ -91,7 +91,7 @@ function QueuedBody({ card }: { card: QueuedCard }) {
     <>
       <span className="bcard-top">
         <Status card={card} />
-        <span className="bcard-time mono" title={`Queued ${clock(card.at)}`}>#{card.position}</span>
+        <span className="bcard-time num" title={`Queued ${clock(card.at)}`}>#{card.position}</span>
       </span>
       <span className="bcard-title">{card.title}</span>
       <Meta parts={[card.sandbox_name, card.model, card.mode === "mission" ? "Mission" : null,
@@ -113,7 +113,7 @@ function RequestBody({ card, now }: { card: RequestCard; now: number }) {
     <>
       <span className="bcard-top">
         <Status card={card} />
-        <span className="bcard-time mono" title={clock(card.at)}>{ago(card.at)}</span>
+        <span className="bcard-time num" title={clock(card.at)}>{ago(card.at)}</span>
       </span>
       <span className="bcard-title">{card.title}</span>
       {detail && <span className="bcard-detail">{detail}</span>}

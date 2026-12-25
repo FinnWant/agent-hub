@@ -101,13 +101,11 @@ export default function SidebarActivity({ currentSandbox }: { currentSandbox: st
 
   return (
     <div className="side-activity">
-      <section aria-labelledby="side-live">
-        <h2 id="side-live" className="side-title">
-          Live{live && live.length > 0 && <span className="side-count mono">{live.length}</span>}
-        </h2>
-        {live === null ? null : live.length === 0 ? (
-          <p className="side-empty">No agents running</p>
-        ) : (
+      {live && live.length > 0 && (
+        <section aria-labelledby="side-live">
+          <h2 id="side-live" className="side-title">
+            Live<span className="side-count num">{live.length}</span>
+          </h2>
           <ul className="side-list">
             {live.map((r) => (
               <li key={r.id}>
@@ -118,7 +116,7 @@ export default function SidebarActivity({ currentSandbox }: { currentSandbox: st
                     <span className="side-item-name">{r.sandbox_name ?? r.sandbox_id}</span>
                     <span className="side-item-sub">{r.prompt.split("\n")[0]}</span>
                   </span>
-                  <span className="side-item-meta mono">
+                  <span className="side-item-meta num">
                     {waitingRuns.has(r.id) ? "needs you" : elapsed(r, now)}
                     {r.usage && r.usage.cost > 0 && <span>≈${r.usage.cost.toFixed(2)}</span>}
                   </span>
@@ -126,8 +124,8 @@ export default function SidebarActivity({ currentSandbox }: { currentSandbox: st
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
       {recentSandboxes.length > 0 && (
         <section aria-labelledby="side-recent">
@@ -140,7 +138,7 @@ export default function SidebarActivity({ currentSandbox }: { currentSandbox: st
                   <span className={`dot dot-${sb.state}`} aria-hidden />
                   <span className="side-item-name">{sb.name}</span>
                   {sb.last_run && (sb.last_run.state === "running" || sb.last_run.state === "queued") && (
-                    <span className="side-item-meta mono">agent</span>
+                    <span className="side-item-meta num">agent</span>
                   )}
                 </a>
               </li>

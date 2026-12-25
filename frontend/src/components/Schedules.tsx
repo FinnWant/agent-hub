@@ -335,7 +335,7 @@ export function SchedulesTab() {
             The runs show up in the sandbox like any other, for you to review.
           </p>
           {live.length ? <button className="btn" onClick={() => setEditing("new")}>New schedule</button>
-            : <a className="btn" href="/">Create a sandbox first</a>}
+            : <a className="btn" href="/sandboxes?new=1">Create a sandbox first</a>}
         </div>
       )}
       {data && data.items.length > 0 && (

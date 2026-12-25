@@ -4,6 +4,7 @@
 .bcol-warning, .bcard-warning, .bstatus-warning, .btab-warning { --tone: var(--status-warning); --tone-subtle: var(--status-warning-subtle); }
 .bcol-success, .bcard-success, .bstatus-success, .btab-success { --tone: var(--status-success); --tone-subtle: var(--status-success-subtle); }
 .bcol-danger, .bcard-danger, .bstatus-danger, .btab-danger { --tone: var(--status-danger); --tone-subtle: var(--status-danger-subtle); }
+.bcol-review, .bcard-review, .bstatus-review, .btab-review { --tone: var(--status-review); --tone-subtle: var(--status-review-subtle); }
 .bcol-idle, .bcard-idle, .bstatus-idle, .btab-idle { --tone: var(--slate-400); --tone-subtle: var(--bg-active); }
 
 .board-page {
@@ -500,11 +501,9 @@
   .bcard {
     padding: var(--space-3);
   }
+}
 
-  /* On a phone every nav count is an accent badge for things waiting on you; this one is for review. */
-  .sidebar .nav-item .count.count-board {
-    background: var(--bg-overlay);
-    color: var(--text-secondary);
-    box-shadow: inset 0 0 0 1px var(--border-strong);
-  }
+/* A column with nothing in it: no count, and quieter, so the ones with work stand out. */
+.btab.is-empty:not([aria-selected="true"]) .btab-label {
+  color: var(--text-tertiary);
 }

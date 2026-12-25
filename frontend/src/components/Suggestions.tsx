@@ -108,7 +108,7 @@ export function SuggestionsTab() {
       <div className="card empty">
         <h2>No sandboxes</h2>
         <p>Suggestions come from a sandbox's code and runs. Create a sandbox first.</p>
-        <a className="btn" href="/">Go to Sandboxes</a>
+        <a className="btn" href="/sandboxes">Go to Sandboxes</a>
       </div>
     );
   }
