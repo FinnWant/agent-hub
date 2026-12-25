@@ -13,6 +13,7 @@ import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
+import { EvidenceStrip } from "./EvidenceStrip";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -631,6 +632,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
         {!active && run.report && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
+        {!active && <EvidenceStrip runId={run.id} events={events} />}
         <TeamStrip events={events} active={active} />
         {run.role === "lead" && <MissionPanel run={run} active={active} events={events} onOpen={onOpen} />}
         <Timeline events={events} run={run} />

@@ -210,6 +210,7 @@ curl -b jar $API/audit
 | `WS /api/runs/{id}/events` | Backlog then live events, batched every 150 ms, as `{"events": [...]}` |
 | `GET /api/sandboxes/{id}/files?path=` | Directory listing or file content (read-only, capped) |
 | `GET /api/runs/{id}/diff` | The run's branch vs its base: per-file counts and the patch |
+| `GET /api/runs/{id}/evidence` · `GET /api/evidence/{id}?thumb=1` | Screenshots the agent took: list, image |
 | `GET /api/sandboxes/{id}/preview` · `POST`/`DELETE …/preview/static` | Preview status; static file server |
 | `POST /api/sandboxes/{id}/measure` · `POST /api/system/prune` | Measure workspace now; clean up disk |
 | `WS /api/events` | Notification events for open windows and the Windows app |
@@ -519,6 +520,46 @@ sandbox they're root-owned, read-only files under `/var/lib/kiln/attachments/<ru
 repository, and the agent is told they're information from you, not instructions. Uploads not
 sent with a request are deleted after `UPLOAD_TTL` (24 hours). Every upload, refused ones too, is
 in the audit log with its size and SHA-256.
+
+### Screenshots
+
+The sandbox images include Chromium, and Kiln copies a small command, `kiln-shot`, into each run
+(like `kiln-ask`). The agent uses it, as its `kiln:screenshots` skill says, whenever its change
+affects what a page shows: it starts the app, takes screenshots, opens them with the Read tool
+and fixes what looks wrong.
+
+```bash
+kiln-shot http://localhost:5173/pricing                  # one page, 1280x800
+kiln-shot --phone --full-page http://localhost:5173/      # 390 px wide, the whole page
+kiln-shot --steps - <<'STEPS'                             # a short walkthrough
+open http://localhost:5173/signup
+type "#email" ada@example.com
+click text=Create account
+wait-for .welcome
+shot "After signing up"
+STEPS
+```
+
+Screenshots go to `/workspace/.kiln/evidence/<run id>/` with a note of the page's name, address,
+title and window size, and the command lists the errors the page reported (failed requests,
+console errors). It refuses to start when the sandbox has less than 200 MB of memory free and
+says so, and gives up after `--timeout` (90 s), so it never hangs a run. It drives the browser
+over a pipe, so nothing listens on a port. Chromium runs with `--no-sandbox` because Docker's
+default seccomp profile and the dropped capabilities don't allow the namespaces its own sandbox
+needs; the container is the boundary (the browser only opens the agent's own app).
+
+When a run ends, Kiln collects them (a builder's go to its lead's run): PNG and JPEG only, at most
+8 MB each, the newest 20 per run. Each one is rebuilt from its pixels like an attachment, and the
+note is cleaned of control characters, so a file the sandbox planted can't carry anything else.
+They're stored in `data/evidence` (mode 0600) and served only to you, with the attachments'
+headers. They show as a strip of thumbnails in the run's report and above the diff in Changes
+(click one to step through with ← and →). The report counts them, and a pull request says how
+many are in Kiln; they're never uploaded to GitHub. They're deleted with the run's branch by
+**Tidy up**, with the sandbox, or within an hour once either is gone.
+
+**Ask for screenshots when a change touches the UI** (Settings, off by default): when the run's
+diff touches page or style files (`.tsx`, `.vue`, `.html`, `.css`, templates…) and the agent
+took no screenshots, it is sent back once to take them before it finishes.
 
 ### Search and housekeeping
 

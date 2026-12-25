@@ -380,7 +380,7 @@ def test_the_api_lists_and_serves_with_strict_headers(box, svc, runs, admin, cli
         assert "default-src 'none'" in img.headers["content-security-policy"]
         assert img.headers["cross-origin-resource-policy"] == "same-origin"
         assert img.headers["cache-control"].startswith("private")
-    assert admin.get("/api/evidence/../../t.db").status_code == 404
+    assert admin.get("/api/evidence/..%2F..%2Ft.db").status_code == 404
     assert admin.get("/api/evidence/0123456789abcdef").status_code == 404
     assert admin.get("/api/runs/nope00000000/evidence").status_code == 404
     client.post("/api/auth/logout", headers=CSRF)
