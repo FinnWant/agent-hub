@@ -7,6 +7,7 @@ import Home from "./pages/Home";
 import SandboxDetail from "./pages/SandboxDetail";
 import Audit from "./pages/Audit";
 import Board from "./pages/Board";
+import BoardNavCount from "./components/BoardNavCount";
 import Automations from "./pages/Automations";
 import { NeedsYou, usePendingRequests } from "./components/Requests";
 import SidebarActivity from "./components/SidebarActivity";
@@ -83,6 +84,7 @@ export default function App() {
           </button>
           <a href="/board" className="nav-item" aria-current={route.name === "board" ? "page" : undefined}>
             <Icon name="board" /> <span className="nav-label">Board</span>
+            <BoardNavCount />
           </a>
           <a href="/" className="nav-item" aria-current={route.name === "home" || route.name === "sandbox" ? "page" : undefined}>
             <Icon name="box" /> <span className="nav-label">Sandboxes</span>

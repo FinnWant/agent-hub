@@ -147,6 +147,10 @@ uninstalling the app on GitHub cuts Kiln off at once.
 
 ## Web UI
 
+- **Board:** every sandbox's work on one screen, in columns: Running (with each queue's next
+  tasks), Needs you, Ready for review, Failed and Done (the last 7 days). Filter by sandbox, or
+  leave out what schedules, issues and pull request fixes started; on a phone the columns are
+  tabs. The nav item counts the runs ready for review.
 - **Sandboxes:** host memory, sandbox budget, CPU and disk at a glance, with the reasons a new
   sandbox can't start right now (caps, memory reserve, disk floor). Create (<kbd>N</kbd>),
   start, stop.
