@@ -318,3 +318,9 @@ def test_api_follows_a_real_run_to_review(admin, runs):
 def test_the_board_needs_a_login(client):
     assert client.get("/api/board").status_code == 401
     assert client.get("/api/board/counts").status_code == 401
+
+
+def test_review_send_backs_are_the_owners_own():
+    from app.board import parse_source
+
+    assert parse_source("review:abcdef012345") == ("review", "abcdef012345")

@@ -64,8 +64,8 @@ from .housekeeping import default_title
 LIMIT = 50
 WINDOW_DAYS = 7
 FAILED_STATES = ("failed", "timed_out", "cancelled")
-# Sources that are the owner's own doing; anything else (schedules, issues, pull request fixes,
-# and whatever comes later) is an automation.
+# Sources that are the owner's own doing, with "review:<run>" (changes the owner asked for);
+# anything else (schedules, issues, pull request fixes, and whatever comes later) is an automation.
 OWNER_SOURCES = ("queue", "attempts")
 
 INDEXES = """
@@ -110,7 +110,7 @@ def parse_source(source: str | None) -> tuple[str | None, str | None]:
     if source in OWNER_SOURCES:
         return source, None
     prefix, _, ref = source.partition(":")
-    if prefix in ("schedule", "issue", "pr") and ref:
+    if prefix in ("schedule", "issue", "pr", "review") and ref:
         return prefix, ref
     return "other", source
 
@@ -122,7 +122,8 @@ def _filters(sandbox_id: str | None, mine: bool, sandbox_col: str = "r.sandbox_i
         sql += f" AND {sandbox_col} = ?"
         args.append(sandbox_id)
     if mine:
-        sql += f" AND ({source_col} IS NULL OR {source_col} IN ({', '.join('?' * len(OWNER_SOURCES))}))"
+        sql += (f" AND ({source_col} IS NULL OR {source_col} IN ({', '.join('?' * len(OWNER_SOURCES))})"
+                f" OR {source_col} LIKE 'review:%')")
         args.extend(OWNER_SOURCES)
     return sql, args
 

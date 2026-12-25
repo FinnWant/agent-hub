@@ -3,7 +3,7 @@ import { request, type Effort, type OwnerRequest, type ReviewState, type RunStat
 export type ColumnId = "running" | "needs_you" | "ready" | "failed" | "done";
 export const COLUMN_IDS: ColumnId[] = ["running", "needs_you", "ready", "failed", "done"];
 
-export type SourceKind = "queue" | "schedule" | "issue" | "pr" | "attempts" | "other";
+export type SourceKind = "queue" | "schedule" | "issue" | "pr" | "review" | "attempts" | "other";
 
 interface CardBase {
   id: string;
@@ -184,6 +184,8 @@ export function sourceBadge(card: RunCard | QueuedCard): { label: string; title:
     }
     case "pr":
       return { label: "PR fix", title: "Fixing a pull request's review comments or checks" };
+    case "review":
+      return { label: "Your changes", title: "Making the changes you asked for in review" };
     case "attempts":
       return { label: "Attempts", title: "One of several attempts at the same prompt" };
     case "other":
