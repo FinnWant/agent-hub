@@ -170,11 +170,11 @@ class TaskQueue:
                                     timeout=task["timeout"], max_turns=task["max_turns"], ip="queue",
                                     continue_from=parent.id if parent else None, from_task=task["id"],
                                     # an issue's pull request carries only its own work
-                                    fresh=(task.get("source") or "").startswith("issue:"),
+                                    fresh=bool(task.get("fresh")) or (task.get("source") or "").startswith("issue:"),
                                     mission=task.get("mode") == "mission" and parent is None,
                                     model=task.get("model"), effort=task.get("effort"),
                                     source=task.get("source") or "queue", push_to=task.get("push_to"),
-                                    fresh=bool(task.get("fresh")), playbook_id=task.get("playbook_id"))
+                                    playbook_id=task.get("playbook_id"))
             except SandboxError as e:
                 reasons = getattr(e, "reasons", None)
                 self._pause(sandbox_id, f"Paused: couldn't start the next task: {' '.join(reasons) if reasons else e}")
