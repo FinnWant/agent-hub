@@ -54,6 +54,16 @@ export function ReviewBar({ run, where, onChange, drafts = 0, onSend, sending = 
     return () => { live = false; };
   }, [run.id, review, view]);
 
+  if (run.role === "attempt") {
+    return where === "changes" && run.group_id ? (
+      <section className="review-bar review-bar-pick" aria-label="Review">
+        <p className="review-bar-text">
+          Attempt {run.attempt} of several at this task. You pick one in the group's run, and that run is reviewed and merged.
+        </p>
+        <a className="btn btn-sm" href={runUrl(run, run.group_id)}>Open the group's run</a>
+      </section>
+    ) : null;
+  }
   if (!reviewable(run) && review !== "pick") return null;
 
   const openPr = async () => {
