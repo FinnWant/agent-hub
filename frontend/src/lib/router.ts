@@ -1,4 +1,4 @@
-// A tiny History-API router: the app has four routes, which doesn't justify a dependency.
+// A tiny History-API router: the app has a handful of routes, which doesn't justify a dependency.
 import { useEffect, useSyncExternalStore } from "react";
 
 const listeners = new Set<() => void>();
@@ -25,7 +25,7 @@ const entry = (): EntryState => (history.state as EntryState | null) ?? {};
 
 export function isPillar(path: string): boolean {
   const name = match(new URL(path, location.href).pathname).name;
-  return name === "home" || name === "audit" || name === "needsYou";
+  return name === "home" || name === "audit" || name === "needsYou" || name === "board" || name === "automations";
 }
 
 /** Go to `path` (may include a query). Scrolls to the top only when the page itself changes. */
@@ -93,12 +93,17 @@ export type Route =
   | { name: "sandbox"; id: string; tab: string | null }
   | { name: "audit" }
   | { name: "needsYou" }
+  | { name: "board" }
+  | { name: "automations"; tab: string | null }
   | { name: "notFound" };
 
 export function match(path: string): Route {
   if (path === "/" || path === "/sandboxes") return { name: "home" };
   if (path === "/audit") return { name: "audit" };
   if (path === "/needs-you") return { name: "needsYou" };
+  if (path === "/board") return { name: "board" };
+  const a = path.match(/^\/automations(?:\/([a-z]+))?\/?$/);
+  if (a) return { name: "automations", tab: a[1] ?? null };
   const m = path.match(/^\/sandboxes\/([A-Za-z0-9]+)(?:\/([a-z]+))?\/?$/);
   if (m) return { name: "sandbox", id: m[1], tab: m[2] ?? null };
   return { name: "notFound" };

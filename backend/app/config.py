@@ -169,6 +169,7 @@ class Settings:
     run_max_attachments: int = _int("RUN_MAX_ATTACHMENTS", 10)
     tidy_archive_days: int = _int("TIDY_ARCHIVE_DAYS", 30)          # Tidy up offers to archive older runs
     housekeeping_interval: int = _int("HOUSEKEEPING_INTERVAL", 60 * 60)  # seconds; 0: no background pass
+    background_jobs: bool = _bool("BACKGROUND_JOBS", True)  # schedules, following PRs, taking issues
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)

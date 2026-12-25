@@ -265,7 +265,33 @@ MIGRATIONS = [
     ("runs", "archived", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "tidied_at", "REAL"),
     ("uploads", "position", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "review", "TEXT"),                  # see REVIEW_STATES
+    ("runs", "reviewed_at", "REAL"),
+    ("runs", "model", "TEXT"),                   # NULL: the configured default
+    ("runs", "effort", "TEXT"),
+    ("runs", "source", "TEXT"),                  # see Run.source
+    ("runs", "group_id", "TEXT"),                # attempts of one prompt: the group's run id
+    ("runs", "attempt", "INTEGER"),
+    ("runs", "push_to", "TEXT"),                 # push to this agent/ branch instead of its own
+    ("runs", "pr_state", "TEXT"),                # open | merged | closed, as last seen on GitHub
+    ("runs", "pr_checked_at", "REAL"),
+    ("runs", "pr_fixes", "INTEGER NOT NULL DEFAULT 0"),
+    ("sandboxes", "repo_config", "TEXT"),        # kiln.toml from the base branch, as JSON
+    ("sandboxes", "setup_hash", "TEXT"),
+    ("sandboxes", "follow_prs", "INTEGER NOT NULL DEFAULT 1"),
+    ("sandboxes", "take_issues", "INTEGER NOT NULL DEFAULT 0"),
+    ("queued_tasks", "model", "TEXT"),
+    ("queued_tasks", "effort", "TEXT"),
+    ("queued_tasks", "mode", "TEXT"),            # NULL: single; or mission
+    ("queued_tasks", "source", "TEXT"),
+    ("queued_tasks", "continue_from", "TEXT"),   # continue this run (continue_previous: the latest)
+    ("queued_tasks", "push_to", "TEXT"),
+    ("queued_tasks", "attempts", "INTEGER"),
 ]
+
+# A finished run's work, from the owner's side. ready: waiting for a look; changes: sent back with
+# comments (a continuing run takes it from there); merged; discarded; pick: attempts to choose from.
+REVIEW_STATES = ("ready", "changes", "merged", "discarded", "pick")
 
 RUN_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "timed_out")
 ACTIVE_RUN_STATES = ("queued", "running")
@@ -297,11 +323,17 @@ class Sandbox:
     account: str | None = None           # None: account "1"
     quality: str | None = None
     team: bool = False
+    repo_config: str | None = None
+    setup_hash: str | None = None
+    follow_prs: bool = True
+    take_issues: bool = False
 
     def __post_init__(self) -> None:
         self.allow_push = bool(self.allow_push)
         self.team = bool(self.team)
         self.queue_paused = bool(self.queue_paused)
+        self.follow_prs = bool(self.follow_prs)
+        self.take_issues = bool(self.take_issues)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -360,6 +392,19 @@ class Run:
     pinned: bool = False
     archived: bool = False
     tidied_at: float | None = None
+    review: str | None = None
+    reviewed_at: float | None = None
+    model: str | None = None
+    effort: str | None = None
+    # Who started it: NULL (the owner, in the UI or API), "queue", "schedule:<id>",
+    # "issue:<owner>/<repo>#<n>", "pr:<run id>" (fixing that run's pull request), "attempts".
+    source: str | None = None
+    group_id: str | None = None
+    attempt: int | None = None
+    push_to: str | None = None
+    pr_state: str | None = None
+    pr_checked_at: float | None = None
+    pr_fixes: int = 0
 
     def __post_init__(self) -> None:
         self.pushed = bool(self.pushed)
@@ -389,6 +434,30 @@ class Database:
                 cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def ensure(self, schema: str, migrations: list[tuple[str, str, str]] | None = None) -> None:
+        """A feature's own tables: `schema` (CREATE ... IF NOT EXISTS) and added columns."""
+        with self._lock:
+            self._conn.executescript(schema)
+            for table, column, definition in migrations or []:
+                cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in cols:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def query(self, sql: str, args: tuple | list = ()) -> list[dict[str, Any]]:
+        """Rows of a statement built from fixed parts, with the values passed as args."""
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(sql, tuple(args)).fetchall()]
+
+    def query_one(self, sql: str, args: tuple | list = ()) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(sql, tuple(args)).fetchone()
+        return dict(row) if row else None
+
+    def execute(self, sql: str, args: tuple | list = ()) -> int:
+        """Returns the number of rows changed."""
+        with self._lock:
+            return self._conn.execute(sql, tuple(args)).rowcount
 
     def insert_sandbox(self, sb: Sandbox) -> None:
         d = sb.to_dict()
@@ -580,12 +649,6 @@ class Database:
         with self._lock:
             self._conn.execute("INSERT INTO checkpoints (run_id, n, sha, ts, seq, files) VALUES (?, ?, ?, ?, ?, ?)",
                                (run_id, n, sha, time.time(), seq, json.dumps(files)))
-
-    def query(self, sql: str, args: list[Any]) -> list[sqlite3.Row]:
-        """A read-only SELECT, built from fixed parts with the values passed as args."""
-        assert sql.lstrip().upper().startswith("SELECT")
-        with self._lock:
-            return self._conn.execute(sql, args).fetchall()
 
     def delete_checkpoints(self, run_id: str) -> None:
         with self._lock:

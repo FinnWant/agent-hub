@@ -15,6 +15,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from .db import Run
+from .runners import RunError, check_choice
 from .sandboxes import InvalidTransition, NotFound, SandboxError
 
 if TYPE_CHECKING:
@@ -43,10 +44,21 @@ class TaskQueue:
         return {"paused": sb.queue_paused, "note": sb.queue_note, "items": items}
 
     def add(self, sandbox_id: str, *, prompt: str, runner: str, timeout: int | None, max_turns: int | None,
-            continue_previous: bool, ip: str, attachments: list[str] | None = None) -> dict[str, Any]:
+            continue_previous: bool, ip: str, attachments: list[str] | None = None, model: str | None = None,
+            effort: str | None = None, mode: str | None = None, source: str | None = None,
+            continue_from: str | None = None, push_to: str | None = None,
+            attempts: int | None = None) -> dict[str, Any]:
+        """Queue a task. Besides the owner's own: schedules, issues and pull request fixes queue
+        theirs with a `source`; `continue_from` continues that run, `push_to` see RunManager.create."""
         self.m.sandboxes.get(sandbox_id)
         if runner not in self.m.runners:
             raise SandboxError(f"Unknown runner {runner!r}")
+        try:
+            model, effort = check_choice(model, effort)
+        except RunError as e:
+            raise InvalidTransition(str(e)) from e
+        if mode not in (None, "single", "mission"):
+            raise InvalidTransition("Unknown mode")
         if len(self.db.queued_tasks(sandbox_id)) >= MAX_QUEUED:
             raise InvalidTransition(f"The queue holds at most {MAX_QUEUED} tasks")
         tid = secrets.token_hex(6)
@@ -54,7 +66,9 @@ class TaskQueue:
             self.m.uploads.reserve(attachments, task_id=tid)
         self.db.insert_queued_task({"id": tid, "sandbox_id": sandbox_id, "prompt": prompt, "runner": runner,
                                     "timeout": timeout, "max_turns": max_turns,
-                                    "continue_previous": int(continue_previous)})
+                                    "continue_previous": int(continue_previous), "model": model, "effort": effort,
+                                    "mode": None if mode == "single" else mode, "source": source,
+                                    "continue_from": continue_from, "push_to": push_to, "attempts": attempts})
         self.db.audit(ip, "queue.add", sandbox_id, detail={"task": tid, "prompt": prompt[:200]})
         return self.view(sandbox_id)
 
@@ -123,7 +137,13 @@ class TaskQueue:
             if task["runner"] == "claude-code" and self.m.lanes.limited_until(self.m.lanes.account_of(sb)):
                 return None  # the account is at its usage limit: wait for the reset (accounts.Lanes)
             parent = None
-            if task["continue_previous"]:
+            if task.get("continue_from"):
+                parent = self.db.get_run(task["continue_from"])
+                if parent is None or parent.sandbox_id != sandbox_id:
+                    self.db.delete_queued_task(task["id"])
+                    self._pause(sandbox_id, "Paused: the next task continued a run that no longer exists; it was removed")
+                    return None
+            elif task["continue_previous"]:
                 last = self.db.list_runs(sandbox_id=sandbox_id, limit=1)
                 parent = last[0] if last else None
                 if parent is None:
@@ -132,7 +152,10 @@ class TaskQueue:
             try:
                 run = self.m.create(sandbox_id=sandbox_id, prompt=task["prompt"], runner=task["runner"],
                                     timeout=task["timeout"], max_turns=task["max_turns"], ip="queue",
-                                    continue_from=parent.id if parent else None, from_task=task["id"])
+                                    continue_from=parent.id if parent else None, from_task=task["id"],
+                                    mission=task.get("mode") == "mission" and parent is None,
+                                    model=task.get("model"), effort=task.get("effort"),
+                                    source=task.get("source") or "queue", push_to=task.get("push_to"))
             except SandboxError as e:
                 reasons = getattr(e, "reasons", None)
                 self._pause(sandbox_id, f"Paused: couldn't start the next task: {' '.join(reasons) if reasons else e}")

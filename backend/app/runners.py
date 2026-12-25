@@ -31,6 +31,21 @@ from .docker_backend import Backend, BackendError
 MAX_LINE = 20_000         # characters kept from one output line
 MAX_TOOL_RESULT = 4_000   # characters of a tool result shown in the log
 MAX_MESSAGE = 4_000       # characters in one message sent to a running agent
+
+# What a run may ask for: a model alias Claude Code knows, or a full model id; an effort level.
+MODEL_RE = re.compile(r"(opus|sonnet|haiku|fable|claude-[a-z0-9][a-z0-9.-]{2,60})")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def check_choice(model: str | None, effort: str | None) -> tuple[str | None, str | None]:
+    """A run's model and effort, validated (they end up on the agent's command line)."""
+    model = (model or "").strip() or None
+    effort = (effort or "").strip() or None
+    if model and not MODEL_RE.fullmatch(model):
+        raise RunError(f"Unknown model {model!r}: use opus, sonnet, haiku, fable or a full claude-... id")
+    if effort and effort not in EFFORTS:
+        raise RunError(f"Effort must be one of {', '.join(EFFORTS)}")
+    return model, effort
 RUN_ROOT = "/tmp/kiln-runs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 AGENT_TOOLS = ("Agent", "Task")  # Claude Code's subagent tool (Task in older releases)
@@ -61,6 +76,8 @@ class RunSpec:
     start_sha: str = ""  # where the run's branch started (for the lead's reviewer)
     role: str = ""       # a mission's lead or builder; "" otherwise
     workdir: str = ""    # where the agent works, if not /workspace (a builder's worktree)
+    model: str = ""      # chosen for this run; "" uses the configured default for its role
+    effort: str = ""
 
 
 @dataclass
@@ -598,8 +615,7 @@ class ClaudeCodeRunner(ExecRunner):
 
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt = builder_prompt(spec)
-            if s.team_builder_model:
-                argv += ["--model", s.team_builder_model]
+            model, effort = spec.model or s.team_builder_model, spec.effort
         elif spec.team:
             argv += ["--plugin-dir", TEAM_PLUGIN]
             prompt += lead_prompt(spec.start_sha, mission=spec.role == "lead")
@@ -607,12 +623,13 @@ class ClaudeCodeRunner(ExecRunner):
                 from .orchestrator import mission_prompt
 
                 prompt += mission_prompt()
-            if s.team_lead_model:
-                argv += ["--model", s.team_lead_model]
-            if s.team_lead_effort:
-                argv += ["--effort", s.team_lead_effort]
-        elif s.agent_model:
-            argv += ["--model", s.agent_model]
+            model, effort = spec.model or s.team_lead_model, spec.effort or s.team_lead_effort
+        else:
+            model, effort = spec.model or s.agent_model, spec.effort
+        if model:
+            argv += ["--model", model]
+        if effort:
+            argv += ["--effort", effort]
         argv += ["--append-system-prompt", prompt]
         if spec.resume_session and SESSION_ID.fullmatch(spec.resume_session):
             argv += ["--resume", spec.resume_session]

@@ -6,6 +6,8 @@ import Login from "./pages/Login";
 import Home from "./pages/Home";
 import SandboxDetail from "./pages/SandboxDetail";
 import Audit from "./pages/Audit";
+import Board from "./pages/Board";
+import Automations from "./pages/Automations";
 import { NeedsYou, usePendingRequests } from "./components/Requests";
 import SidebarActivity from "./components/SidebarActivity";
 import NotificationsDialog, { useHubEvents } from "./components/Notifications";
@@ -79,10 +81,16 @@ export default function App() {
             <Icon name="search" /> <span className="nav-label">Search</span>
             <span className="nav-kbd hide-sm" aria-hidden>{SEARCH_KEY}</span>
           </button>
+          <a href="/board" className="nav-item" aria-current={route.name === "board" ? "page" : undefined}>
+            <Icon name="board" /> <span className="nav-label">Board</span>
+          </a>
           <a href="/" className="nav-item" aria-current={route.name === "home" || route.name === "sandbox" ? "page" : undefined}>
             <Icon name="box" /> <span className="nav-label">Sandboxes</span>
           </a>
           <NeedsYouLink current={route.name === "needsYou"} />
+          <a href="/automations" className="nav-item" aria-current={route.name === "automations" ? "page" : undefined}>
+            <Icon name="clock" /> <span className="nav-label">Automations</span>
+          </a>
           <a href="/audit" className="nav-item" aria-current={route.name === "audit" ? "page" : undefined}>
             <Icon name="list" /> <span className="nav-label">Audit log</span>
           </a>
@@ -109,6 +117,8 @@ export default function App() {
           {route.name === "sandbox" && <SandboxDetail id={route.id} tab={route.tab} />}
           {route.name === "audit" && <Audit />}
           {route.name === "needsYou" && <NeedsYou />}
+          {route.name === "board" && <Board />}
+          {route.name === "automations" && <Automations tab={route.tab} />}
           {route.name === "notFound" && (
             <div className="page">
               <div className="empty">

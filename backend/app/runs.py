@@ -32,10 +32,10 @@ from dataclasses import dataclass
 from .docker_backend import BackendError
 from .hooks import HookCall, HookReply
 from .loops import EDITS, LoopWatch
-from .runners import MAX_MESSAGE, AgentRunner, RunError, RunProcess, RunSpec
+from .runners import MAX_MESSAGE, AgentRunner, RunError, RunProcess, RunSpec, check_choice
 from .templates import TEMPLATES
 from .sandboxes import CapacityError, InvalidTransition, NotFound, SandboxError, SandboxService
-from .workspace import Workspace, WorkspaceError
+from .workspace import BRANCH_RE, Workspace, WorkspaceError
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +124,12 @@ def outcome(run: Run) -> str:
     return how
 
 
+def needs_review(run: Run, state: str, commit: str | None) -> bool:
+    """A finished run whose work waits for the owner: it succeeded and left commits on its branch.
+    A builder's work goes to its lead, and an attempt's is chosen among its group's."""
+    return state == "succeeded" and bool(commit) and run.role not in ("builder", "attempt")
+
+
 def default_hooks() -> list[HookHandler]:
     from .owner import owner_hooks
     from .verify import stop_handler
@@ -164,6 +170,11 @@ class RunManager:
         self._paused: dict[str, tuple[int, float]] = {}  # run id -> (open owner requests, since)
         self._budget_warned: set[str] = set()
         self.on_finished = None  # callable(run, sandbox_name), e.g. Notifier.run_finished
+        # Called with every finished run (builders and attempts too) once it's recorded; may be async.
+        self.finish_listeners: list[Callable[[Run], Any]] = []
+        from .jobs import Jobs
+
+        self.jobs = Jobs()
         from .taskqueue import TaskQueue
 
         self.queue = TaskQueue(self)
@@ -244,15 +255,27 @@ class RunManager:
     def create(self, *, sandbox_id: str, prompt: str, runner: str, timeout: int | None,
                max_turns: int | None, ip: str, continue_from: str | None = None,
                fresh: bool = False, build_on: str | None = None, mission: bool = False,
-               attachments: list[str] | None = None, from_task: str | None = None) -> Run:
+               attachments: list[str] | None = None, from_task: str | None = None,
+               model: str | None = None, effort: str | None = None, source: str | None = None,
+               push_to: str | None = None) -> Run:
         """Validate and record a run. Call `launch(run)` from the event loop afterwards.
         `continue_from`: a finished run of this sandbox whose branch (and agent session) the new
         run picks up. Otherwise the run starts from `build_on` (a run of this sandbox) or, unless
         `fresh`, from the latest run's work (latest_work); else from the base branch.
         `mission`: the agent leads a mission: it may plan tasks for builders.
         `attachments`: ids of checked uploads sent with the prompt; `from_task`: the
-        queued task this run comes from, whose attachments it takes over."""
+        queued task this run comes from, whose attachments it takes over.
+        `model`, `effort`: for this run's agent (None: the configured default). `source`: who
+        started it (Run.source). `push_to`: an agent/ branch its work is pushed to instead of its
+        own, e.g. the branch of the pull request it fixes; it must continue that branch's run."""
         s = config.settings
+        try:
+            model, effort = check_choice(model, effort)
+        except RunError as e:
+            raise InvalidTransition(str(e)) from e
+        if push_to is not None:
+            if continue_from is None or not BRANCH_RE.fullmatch(push_to):
+                raise InvalidTransition("push_to needs a run to continue, and an agent/ branch")
         built_on = None
         if continue_from is None and build_on is not None:
             on = self.db.get_run(build_on)
@@ -319,7 +342,8 @@ class RunManager:
                       account=account, quality=sb.quality or None,
                       team=(bool(sb.team) or mission) and runner == "claude-code",
                       roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None,
-                      role="lead" if mission else None)
+                      role="lead" if mission else None, model=model, effort=effort, source=source,
+                      push_to=push_to)
             self.db.insert_run(run)
             self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
@@ -465,7 +489,7 @@ class RunManager:
                        preview_port=TEMPLATES[sb.template].preview_port, sandbox_id=sb.id, hooks=hooks,
                        hook_matchers={e: m for e, ms in matchers.items() if (m := merge_matchers(ms))},
                        team=bool(run.team), start_sha=run.start_sha or "", role=run.role or "",
-                       workdir=run.workdir or "")
+                       workdir=run.workdir or "", model=run.model or "", effort=run.effort or "")
 
     def _share_hooks(self, run: Run, spec: RunSpec) -> None:
         """A sandbox has one hook settings file for all its agents, so a run that
@@ -953,6 +977,8 @@ class RunManager:
         if run.base_branch:
             await self._ledger(sb, run)
         await self._report(sb, run)
+        if needs_review(run, state, commit):
+            self.db.update_run(run, review="ready")
         self.db.update_run(run, state=state)
         self.emit(run, {"type": "done", "state": state, "error": error, "commit": commit,
                         "branch": run.branch, "pushed": pushed})
@@ -980,6 +1006,13 @@ class RunManager:
         self._dropped.discard(run.id)
         self.verify_attempts.pop(run.id, None)
         self.verify_gave_up.discard(run.id)
+        for listener in list(self.finish_listeners):
+            try:
+                res = listener(self.db.get_run(run.id) or run)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception:  # noqa: BLE001  (the run itself is done and recorded)
+                log.exception("a finish listener failed for run %s", run.id)
         if run.role == "builder":
             return
         try:

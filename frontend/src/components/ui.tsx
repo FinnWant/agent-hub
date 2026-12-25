@@ -149,6 +149,8 @@ const paths = {
   pin: "M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5",
   archive: "M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9h3",
   file: "M4 2.5h5l3 3v8H4zM9 2.5v3h3",
+  board: "M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z",
+  clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.5V8l2.5 1.5",
 };
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: number }) {

@@ -33,6 +33,8 @@ from .sandboxes import InvalidTransition, SandboxError, SandboxService
 from .templates import TEMPLATES
 from .terminal import TerminalSession
 from .workspace import default_workspace
+from .deps import Admin, Runs, Svc
+from .routes import ROUTERS
 
 log = logging.getLogger("agent_hub")
 
@@ -88,7 +90,10 @@ async def lifespan(app: FastAPI):
     lanes = None if config.settings.demo_mode else asyncio.create_task(app.state.runs.lanes.run())
     every = config.settings.housekeeping_interval
     tidy = asyncio.create_task(app.state.runs.housekeeping.run_forever(every)) if every > 0 else None
+    if config.settings.background_jobs:
+        app.state.runs.jobs.start()
     yield
+    await app.state.runs.jobs.stop()
     for t in (task, lanes, tidy):
         if t:
             t.cancel()
@@ -108,7 +113,6 @@ def seed_demo(svc: SandboxService) -> None:
 
 app = FastAPI(title="Kiln", version=__version__, lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
-Admin = Annotated[None, Depends(auth.require_admin)]
 
 # xterm.js and React set inline styles; everything else is same-origin only.
 # ipc: / http://ipc.localhost let the Windows app's bridge (Tauri) talk to its shell; browsers
@@ -137,6 +141,8 @@ class HostCheck:
 
 
 app.add_middleware(HostCheck)
+for _router in ROUTERS:
+    app.include_router(_router)
 
 
 @app.middleware("http")
@@ -154,18 +160,6 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-def service(request: Request) -> SandboxService:
-    return request.app.state.service
-
-
-Svc = Annotated[SandboxService, Depends(service)]
-
-
-def run_manager(request: Request) -> RunManager:
-    return request.app.state.runs
-
-
-Runs = Annotated[RunManager, Depends(run_manager)]
 
 
 @app.exception_handler(SandboxError)
@@ -676,6 +670,8 @@ class StartRun(BaseModel):
     build_on: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # start from this run's work
     mode: str = Field(default="single", pattern=r"^(single|mission)$")  # mission: a lead with builders
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
+    model: str | None = Field(default=None, max_length=80)  # None: the configured default
+    effort: str | None = Field(default=None, max_length=10)
 
 
 @app.get("/api/sandboxes/{sandbox_id}/runs")
@@ -731,7 +727,7 @@ async def start_run(sandbox_id: str, body: StartRun, _: Admin, request: Request,
         runs.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
         ip=auth.client_ip(request), continue_from=body.continue_from, fresh=body.fresh, build_on=body.build_on,
-        mission=body.mode == "mission", attachments=body.attachments)
+        mission=body.mode == "mission", attachments=body.attachments, model=body.model, effort=body.effort)
     runs.launch(run)
     return run_out(run)
 
@@ -743,6 +739,9 @@ class QueueTask(BaseModel):
     max_turns: int | None = Field(default=None, ge=1, le=10_000)
     continue_previous: bool = False
     attachments: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(default_factory=list, max_length=50)
+    model: str | None = Field(default=None, max_length=80)
+    effort: str | None = Field(default=None, max_length=10)
+    mode: str = Field(default="single", pattern=r"^(single|mission)$")
 
 
 class QueueState(BaseModel):
@@ -829,7 +828,7 @@ async def add_to_queue(sandbox_id: str, body: QueueTask, _: Admin, request: Requ
     runs.queue.add(sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
                    timeout=body.timeout_minutes * 60 if body.timeout_minutes else None, max_turns=body.max_turns,
                    continue_previous=body.continue_previous, ip=auth.client_ip(request),
-                   attachments=body.attachments)
+                   attachments=body.attachments, model=body.model, effort=body.effort, mode=body.mode)
     started = await runs.queue.kick(sandbox_id)
     return {**runs.queue.view(sandbox_id), "started": run_out(started) if started else None}
 
