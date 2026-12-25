@@ -324,6 +324,9 @@ class RunManager:
                       f"{s.memory_reserve / 2**30:.0f} GB left free for the rest of the server.")
             self.db.audit(ip, "run.start", sandbox_id, ok=False, detail={"blocked": [reason]})
             raise CapacityError([reason])
+        from .repo_config import effective
+
+        settings = effective(sb)
         with self._lock:
             if active := self.active_for(sandbox_id):
                 raise InvalidTransition(f"Run {active.id} is still {active.state} in this sandbox")
@@ -336,10 +339,10 @@ class RunManager:
                       timeout=min(timeout or (s.mission_timeout_default if mission else s.run_timeout_default),
                                   s.run_timeout_max),
                       max_turns=min(max_turns or s.run_max_turns_default, s.run_max_turns_max),
-                      branch=f"agent/{rid}", verify_cmd=sb.verify_cmd or None, parent_run_id=continue_from,
+                      branch=f"agent/{rid}", verify_cmd=settings.verify_cmd, parent_run_id=continue_from,
                       built_on=built_on,
                       budget_usd=sb.budget_usd or None, approval_rules=sb.approval_rules or None,
-                      account=account, quality=sb.quality or None,
+                      account=account, quality=settings.quality.dump(),
                       team=(bool(sb.team) or mission) and runner == "claude-code",
                       roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None,
                       role="lead" if mission else None, model=model, effort=effort, source=source,
@@ -823,6 +826,11 @@ class RunManager:
                                    built_on=run.built_on if run.start_mode == "on" else None)
                 if not sb.base_branch and run.role != "builder":
                     self.db.update_sandbox(sb, base_branch=base)
+                if run.role not in ("builder", "attempt"):  # they work in the main run's /workspace, set up already
+                    from .repo_config import before_run
+
+                    await before_run(self, sb, run)
+                    spec = self._spec(run, sb)
                 spec.start_sha = run.start_sha or ""
                 await self._ledger(sb, run)
                 if parent:

@@ -711,15 +711,17 @@ const STEP_NAME: Record<string, [string, string]> = {
   fast: ["Fast check passes", "Fast check fails"],
   review: ["Reviewed and approved", "Review gate"],
   merge: ["Checks pass after the merge", "Checks fail after the merge: undone"],
+  setup: ["Setup done", "Setup failed"],
 };
 
 function CheckLine({ e }: { e: CheckEvent }) {
   const [open, setOpen] = useState(!e.passed);
   const when = e.phase === "final" ? "after the run" : e.phase === "edit" ? `after editing ${e.file ?? "a file"}`
-    : e.phase === "merge" ? `merging ${e.task ?? "a task"}` : `before finishing, round ${e.attempt ?? 1}`;
+    : e.phase === "merge" ? `merging ${e.task ?? "a task"}` : e.phase === "setup" ? "before the agent started"
+    : `before finishing, round ${e.attempt ?? 1}`;
   const [ok, bad] = STEP_NAME[e.step ?? "checks"] ?? STEP_NAME.checks;
   const result = e.passed ? ok : e.timed_out ? `${bad} (took too long)`
-    : (e.step ?? "checks") === "checks" || e.step === "fast" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
+    : (e.step ?? "checks") === "checks" || e.step === "fast" || e.step === "setup" ? `${bad} (exit ${e.exit_code ?? "?"})` : bad;
   return (
     <div className={`ev ev-check ${e.passed ? "ev-check-pass" : "ev-check-fail"}`}>
       <button className="ev-check-head" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!e.text}>

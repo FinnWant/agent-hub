@@ -318,8 +318,8 @@ export interface RunUsage {
 export type RunEvent = { seq: number; ts: number; /** Set on a helper's events: the tool call that started it. */ parent?: string } & (
   | { type: "log"; kind: "text" | "tool" | "tool_result" | "system" | "stderr" | "stdout" | "result" | "error" | "user";
       text: string; name?: string; is_error?: boolean }
-  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit" | "merge"; passed: boolean;
-      step?: "checks" | "protected" | "coverage" | "fast" | "review" | "merge"; task?: string;
+  | { type: "log"; kind: "check"; text: string; phase: "stop" | "final" | "edit" | "merge" | "setup"; passed: boolean;
+      step?: "checks" | "protected" | "coverage" | "fast" | "review" | "merge" | "setup"; task?: string;
       exit_code?: number | null; timed_out?: boolean; seconds: number; attempt?: number; file?: string;
       percent?: number | null }
   /** A helper (subagent) the lead started, and its return. */

@@ -57,6 +57,15 @@ class Finalized:
         return (self.commits if self.new_commits < 0 else self.new_commits) > 0
 
 
+@dataclass
+class BaseFile:
+    """A file as the base branch has it. `data` is None when the branch has no such file."""
+    commit: str
+    data: bytes | None
+    origin: str          # "remote": the host's copy of the remote branch; "sandbox": the sandbox's branch
+    stale: bool = False  # the remote couldn't be reached, so this is the copy fetched last time
+
+
 class Workspace(Protocol):
     def prepare(self, sb: Sandbox, run: Run, log, start_from: str | None = None,
                 build_on: str | None = None) -> str: ...
@@ -298,6 +307,39 @@ def host_git(args: list[str], home: str, cwd: str | None = None, token: str | No
     return r.stdout
 
 
+def host_git_bytes(args: list[str], home: str, cwd: str | None = None) -> bytes:
+    """host_git for a command whose output is file content (bytes, not text); no credential."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+    try:
+        r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, env=env,
+                           capture_output=True, timeout=HOST_GIT_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        raise WorkspaceError(f"git {args[0]} timed out") from e
+    if r.returncode != 0:
+        raise WorkspaceError(f"git {args[0]} failed: {r.stderr.decode(errors='replace').strip()[-400:]}")
+    return r.stdout
+
+
+# A file at the root or in a folder of the repository, by a plain name (no patterns, no "..").
+BASE_FILE_RE = re.compile(r"^(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._@+-][A-Za-z0-9._@+/-]{0,199}$")
+
+
+def _blob_of(listing: str, path: str, base: str, max_size: int) -> str | None:
+    """The blob id from `git ls-tree -l` output for `path`; None if it isn't there."""
+    for line in listing.splitlines():
+        meta, _, name = line.partition("\t")
+        if name != path:
+            continue
+        parts = meta.split()
+        if len(parts) != 4 or parts[1] != "blob" or parts[0] not in ("100644", "100755"):
+            raise WorkspaceError(f"{path} on {base} isn't a regular file")
+        if int(parts[3]) > max_size:
+            raise WorkspaceError(f"{path} on {base} is larger than {max_size // 1024} KB")
+        return parts[2]
+    return None
+
+
 def export_branch(backend: Backend, sb: Sandbox, branch: str, base: str | None, tmp: str) -> str:
     """Copy `branch` (and `base`, if given and present) out of the sandbox as a git bundle,
     streamed to disk, and fetch it into a fresh bare repository under `tmp`. Returns its path."""
@@ -469,19 +511,9 @@ class GitWorkspace:
     def sync_cache(self, sb: Sandbox, base: str, have: list[str]) -> tuple[bytes | None, str]:
         """Fetch `base` from the remote into this sandbox's host cache. Returns a bundle of what the
         sandbox is missing (None: it has every commit already) and the remote's tip."""
-        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        repo = self.cache_dir / f"{sb.id}.git"
         with tempfile.TemporaryDirectory(prefix="ah-sync-") as tmp:
-            if not (repo / "HEAD").exists():
-                host_git(["init", "--quiet", "--bare", str(repo)], home=tmp)
+            repo = self._fetch_cache(sb, base, tmp)
             ref = f"refs/heads/{base}"
-            try:
-                self._git(["fetch", "--quiet", "--no-tags", "--", sb.repo_url or "", f"+{ref}:{ref}"],
-                          home=tmp, cwd=str(repo), url=sb.repo_url or "")
-            except WorkspaceError as e:
-                if "couldn't find remote ref" in str(e):
-                    raise WorkspaceError(f"{sb.repo_url} has no branch {base!r}") from e
-                raise
             tip = host_git(["rev-parse", ref], home=tmp, cwd=str(repo)).strip()
             if tip in have:
                 return None, tip
@@ -502,6 +534,103 @@ class GitWorkspace:
             if Path(out).stat().st_size > MAX_BUNDLE:
                 raise WorkspaceError("Update is larger than 1 GB")
             return Path(out).read_bytes(), tip
+
+    def _fetch_cache(self, sb: Sandbox, base: str, tmp: str) -> Path:
+        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        repo = self.cache_dir / f"{sb.id}.git"
+        if not (repo / "HEAD").exists():
+            host_git(["init", "--quiet", "--bare", str(repo)], home=tmp)
+        ref = f"refs/heads/{base}"
+        try:
+            self._git(["fetch", "--quiet", "--no-tags", "--", sb.repo_url or "", f"+{ref}:{ref}"],
+                      home=tmp, cwd=str(repo), url=sb.repo_url or "")
+        except WorkspaceError as e:
+            if "couldn't find remote ref" in str(e):
+                raise WorkspaceError(f"{sb.repo_url} has no branch {base!r}") from e
+            raise
+        return repo
+
+    def read_base_file(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool = False) -> BaseFile:
+        """`path` as the base branch has it, never as a run's branch has it. With a remote, from the
+        host's copy of the remote branch: what the owner merged there, which nothing in the sandbox
+        can change (an agent can move the sandbox's own base branch). Without one, from the
+        sandbox's base branch. `fetch`: update the host's copy first (it's kept from the last sync)."""
+        if not valid_branch(base):
+            raise WorkspaceError(f"Not a valid branch name: {base!r}")
+        if not BASE_FILE_RE.fullmatch(path):
+            raise WorkspaceError(f"Not a file path Kiln reads: {path!r}")
+        if sb.repo_url:
+            return self._read_cached(sb, base, path, max_size, fetch)
+        return self._read_in_sandbox(sb, base, path, max_size)
+
+    def _read_cached(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool) -> BaseFile:
+        repo = self.cache_dir / f"{sb.id}.git"
+        ref = f"refs/heads/{base}"
+        with tempfile.TemporaryDirectory(prefix="ah-read-") as tmp:
+            def have() -> str | None:
+                if not (repo / "HEAD").exists():
+                    return None
+                try:
+                    return host_git(["rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], home=tmp,
+                                    cwd=str(repo)).strip() or None
+                except WorkspaceError:
+                    return None
+
+            stale = False
+            if fetch or have() is None:
+                try:
+                    self._fetch_cache(sb, base, tmp)
+                except WorkspaceError:
+                    if have() is None:
+                        raise
+                    stale = True
+            commit = have()
+            if commit is None:
+                raise WorkspaceError(f"{base} hasn't been fetched from {sb.repo_url}")
+            listing = host_git(["ls-tree", "-l", commit, "--", path], home=tmp, cwd=str(repo))
+            blob = _blob_of(listing, path, base, max_size)
+            data = None if blob is None else host_git_bytes(["cat-file", "blob", blob], home=tmp, cwd=str(repo))
+        return BaseFile(commit, data, "remote", stale)
+
+    def _read_in_sandbox(self, sb: Sandbox, base: str, path: str, max_size: int) -> BaseFile:
+        from .quality import GIT, GIT_ENV
+
+        def git(*args: str) -> str:
+            r = self.backend.exec(sb.container_id or "", [*GIT, *args], 60, GIT_ENV)
+            if r.exit_code != 0:
+                raise WorkspaceError(r.output.strip()[-300:] or f"git {args[0]} failed")
+            return r.output
+
+        try:
+            commit = git("rev-parse", "-q", "--verify", f"refs/heads/{base}^{{commit}}").strip()
+        except WorkspaceError as e:
+            raise WorkspaceError(f"Base branch {base!r} isn't in the sandbox yet") from e
+        if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+            raise WorkspaceError(f"Couldn't resolve {base}")
+        blob = _blob_of(git("ls-tree", "-l", commit, "--", path), path, base, max_size)
+        data = None if blob is None else git("cat-file", "blob", blob).encode()
+        return BaseFile(commit, data, "sandbox")
+
+    def blob_ids(self, sb: Sandbox, rev: str, paths: list[str]) -> dict[str, str]:
+        """The git object id of each of `paths` that exists at `rev` in /workspace, e.g. to tell
+        whether a lockfile changed. `rev`: a commit id or HEAD."""
+        from .quality import GIT, GIT_ENV
+
+        if not (rev == "HEAD" or re.fullmatch(r"[0-9a-f]{40,64}", rev)):
+            raise WorkspaceError(f"Not a commit: {rev!r}")
+        paths = [p for p in paths if BASE_FILE_RE.fullmatch(p)]
+        if not paths:
+            return {}
+        r = self.backend.exec(sb.container_id or "", [*GIT, "ls-tree", rev, "--", *paths], 60, GIT_ENV)
+        if r.exit_code != 0:
+            raise WorkspaceError(r.output.strip()[-300:] or "git ls-tree failed")
+        out = {}
+        for line in r.output.splitlines():
+            meta, _, name = line.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and name in paths:
+                out[name] = f"{parts[0]} {parts[2]}"
+        return out
 
     def forget(self, sb: Sandbox) -> None:
         import shutil
@@ -662,6 +791,8 @@ class FakeWorkspace:
         self.built_on: str | None = None
         self.head_branch: str | None = "main"
         self.finalize_changes = True  # False: the agent changed nothing
+        self.base_files: dict[str, dict[str, str]] = {}  # base branch -> path -> content
+        self.blobs: dict[str, str] = {}  # path -> object id, the same at every commit
 
     def prepare(self, sb: Sandbox, run: Run, log, start_from: str | None = None,
                 build_on: str | None = None) -> str:
@@ -692,6 +823,17 @@ class FakeWorkspace:
 
     def forget(self, sb: Sandbox) -> None:
         pass
+
+    def read_base_file(self, sb: Sandbox, base: str, path: str, max_size: int, fetch: bool = False) -> BaseFile:
+        import hashlib
+
+        files = self.base_files.get(base, {})
+        commit = hashlib.sha1(repr(sorted(files.items())).encode()).hexdigest()
+        text = files.get(path)
+        return BaseFile(commit, None if text is None else text.encode(), "remote" if sb.repo_url else "sandbox")
+
+    def blob_ids(self, sb: Sandbox, rev: str, paths: list[str]) -> dict[str, str]:
+        return {p: self.blobs[p] for p in paths if p in self.blobs}
 
     def checkpoint(self, sb: Sandbox, run: Run, n: int) -> tuple[str, list[str]] | None:
         self.checkpoints = getattr(self, "checkpoints", 0)
@@ -760,8 +902,15 @@ class FakeWorkspace:
 
 
 def default_workspace(backend: Backend) -> Workspace:
-    return FakeWorkspace() if config.settings.demo_mode else GitWorkspace(backend)
+    if config.settings.demo_mode:
+        from .demo import KILN_TOML
+
+        fake = FakeWorkspace()
+        fake.base_files = {"main": {"kiln.toml": KILN_TOML}}
+        fake.blobs = {"requirements.txt": "100644 " + "a" * 40}
+        return fake
+    return GitWorkspace(backend)
 
 
-__all__ = ["BackendError", "BRANCH_RE", "Finalized", "GitWorkspace", "FakeWorkspace", "Workspace",
+__all__ = ["BackendError", "BaseFile", "BRANCH_RE", "Finalized", "GitWorkspace", "FakeWorkspace", "Workspace",
            "WorkspaceError", "commit_message", "default_workspace"]

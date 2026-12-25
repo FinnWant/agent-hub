@@ -1,6 +1,7 @@
 """Quality gates beyond the checks command, and the findings they produce.
 
-A sandbox's quality settings (all optional, stored as JSON, snapshotted onto each run):
+A sandbox's quality settings (all optional, stored as JSON, merged with the repository's kiln.toml
+and snapshotted onto each run):
 
   fast_cmd        run after every file edit (a PostToolUse hook), e.g. `ruff check {file}`;
                   `{file}` becomes the edited path. Failure goes straight back to the agent,

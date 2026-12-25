@@ -542,6 +542,51 @@ in the audit log with its size and SHA-256.
   (an hour) Kiln expires unsent attachments and removes leftover worktrees and scratch
   directories on its own; branches are only removed when you ask.
 
+### kiln.toml: setup and checks from the repository
+
+Instead of typing the checks and quality gates into each sandbox's Settings, a repository can
+describe them in `kiln.toml` at its root, along with a **setup** command that Kiln runs before
+the agent, so agents don't spend their first turns installing dependencies:
+
+```toml
+version = 1                       # optional; the only version so far
+
+[setup]
+# Run in /workspace, as the sandbox user, before the agent starts. Only when it's due: the
+# first time, then whenever the command, a watched file (at the run's start) or the container
+# changes. A failure fails the run before the agent starts, with the end of the output.
+run = "npm ci"
+watch = ["package-lock.json"]     # default: whichever usual lockfiles exist
+timeout = 900                     # seconds, at most 3600
+
+[checks]
+run = "npm test && npm run lint"  # the Checks setting
+fast = "npx eslint {file}"        # after each edit; {file} is the edited file
+protected = ["migrations/**"]     # added to the protected files
+coverage = { run = "npx vitest run --coverage --coverage.reporter=cobertura", file = "coverage/cobertura-coverage.xml", floor = 80 }
+```
+
+- **Read from the base branch only**, when a run prepares (after the base branch is brought up
+  to date) and on **Reload** in Settings. With a remote, Kiln reads the copy of the remote's base
+  branch it keeps on the host, so a change takes effect once it's merged there; without one, the
+  sandbox's base branch. Never from a run's branch: an agent can't change the commands Kiln runs
+  until you merge its work.
+- **Your settings win.** A value set in the sandbox's Settings beats kiln.toml; clear it to use
+  the file's. Settings shows each value in force and where it comes from. Protected patterns add
+  up, and once the repository has a kiln.toml, the file itself is protected, so an agent can't
+  quietly weaken its own checks. You can still change it in the terminal or by merging.
+- **Unknown keys** are shown as warnings and ignored. A value of the wrong kind is an error that
+  names the key; a file with an error is ignored as a whole (and the run log says so). There's no
+  preview start command yet, so `[preview]` is ignored.
+- **Setup runs inside the sandbox, never on the host**, with the sandbox's limits and network:
+  the public internet (package registries), not your LAN, Tailscale or the host. It has no GitHub
+  or Claude credentials. Its output goes into the run log, and the last setup's output is in
+  Settings, with **Run setup now**, **Mark as done** (after running it yourself in the terminal)
+  and **Run again next time**. Missions' builders share the lead's `/workspace`, so only the lead
+  sets up.
+
+Kiln's own repository has a [`kiln.toml`](kiln.toml) as an example.
+
 ## Previews
 
 Each sandbox gets a host port from `PREVIEW_PORT_RANGE` (8200–8299) when it is created, mapped
