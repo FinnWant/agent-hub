@@ -13,6 +13,7 @@ import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
+import { PlaybookPicker, RunOrigin } from "./PlaybookPicker";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -195,6 +196,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const [carryOn, setCarryOn] = useState(false);
   const [fresh, setFresh] = useState(false);
   const [mode, setMode] = useState<"single" | "mission">("single");
+  const [playbookId, setPlaybookId] = useState<string | null>(null);
   const base = sb.base_branch ?? "the base branch";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -227,9 +229,11 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
     try {
       if (queueing) {
         onQueued(await api.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
-          ...(files.ids.length ? { attachments: files.ids } : {}) }));
+          ...(files.ids.length ? { attachments: files.ids } : {}),
+          ...(playbookId ? { playbook_id: playbookId, ...(fresh ? { fresh: true } : {}) } : {}) }));
         files.clear();
         setPrompt("");
+        setPlaybookId(null);
         setCarryOn(false);
         return;
       }
@@ -239,9 +243,11 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         ...(continuing ? { continue_from: continuing.id } : fresh ? { fresh: true } : {}),
         ...(mode === "mission" && !continuing ? { mode } : {}),
         ...(files.ids.length ? { attachments: files.ids } : {}),
+        ...(playbookId ? { playbook_id: playbookId } : {}),
       });
       files.clear();
       setPrompt("");
+      setPlaybookId(null);
       setFresh(false);
       onStarted(run);
     } catch (e) {
@@ -291,6 +297,18 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
             <Icon name="clear" size={14} />
           </button>
         </div>
+      )}
+      {!continuing && (
+        <PlaybookPicker value={playbookId} prompt={prompt} disabled={!!blocked} onPrompt={setPrompt}
+          onClear={() => setPlaybookId(null)}
+          onPick={(c) => {
+            setPlaybookId(c.playbook.id);
+            setPrompt(c.prompt);
+            setMode(c.mode);
+            setMinutes(c.timeout_minutes ?? "");
+            setTurns(c.max_turns ?? "");
+            setFresh(c.fresh);
+          }} />
       )}
       <label htmlFor="prompt" className="visually-hidden">Task for the agent</label>
       <textarea id="prompt" ref={inputRef} className="input composer-input" rows={4} maxLength={20000}
@@ -625,6 +643,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           {run.branch && <span>{run.branch}{run.base_branch ? ` ← ${run.base_branch}` : ""}</span>}
           {run.commit_sha && <span title={run.commit_sha}>commit {run.commit_sha.slice(0, 10)}</span>}
           {run.pushed && <span className="pushed">pushed</span>}
+          <RunOrigin run={run} />
           <span>run {run.id}</span>
         </div>
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}

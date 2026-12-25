@@ -206,11 +206,11 @@ def count_between(cron: Cron, start: datetime, end: datetime, tz: ZoneInfo, cap:
 
 
 def label(at: datetime, tz: ZoneInfo, now: datetime | None = None) -> str:
-    """'Mon 6 Jan 09:00' in the zone, with the year when it isn't this year."""
+    """'Mon 6 Jan 09:00' in the zone; 'Mon 4 Jan 2027 09:00' when it isn't this year."""
     local = at.astimezone(tz)
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
-    text = f"{local:%a} {local.day} {local:%b} {local:%H:%M}"
-    return text if local.year == now.year else f"{text} {local.year}"
+    year = "" if local.year == now.year else f" {local.year}"
+    return f"{local:%a} {local.day} {local:%b}{year} {local:%H:%M}"
 
 
 _DAY_NAMES = ("Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays")

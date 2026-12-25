@@ -194,7 +194,7 @@ def test_describe(expr, text):
 def test_label():
     now = datetime(2026, 1, 1, tzinfo=UTC)
     assert label(datetime(2026, 1, 5, 9, 0, tzinfo=UTC), UTC, now) == "Mon 5 Jan 09:00"
-    assert label(datetime(2027, 1, 4, 8, 0, tzinfo=UTC), BERLIN, now) == "Mon 4 Jan 09:00 2027"
+    assert label(datetime(2027, 1, 4, 8, 0, tzinfo=UTC), BERLIN, now) == "Mon 4 Jan 2027 09:00"
 
 
 def test_zones():

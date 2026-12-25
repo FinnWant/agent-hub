@@ -6,6 +6,7 @@ function label(path: string): string {
   const r = match(new URL(path, location.href).pathname);
   if (r.name === "needsYou") return "Needs you";
   if (r.name === "audit") return "Audit log";
+  if (r.name === "automations") return "Automations";
   return "Sandboxes";
 }
 

@@ -94,6 +94,10 @@ export default function SandboxDetail({ id, tab: tabParam }: { id: string; tab: 
         <h1>{sb.name}</h1>
         <StatusBadge state={sb.state} />
         <div className="actions">
+          <a className="btn btn-ghost" href={`/automations/suggestions?sandbox=${encodeURIComponent(sb.id)}`}
+            title="Suggested tasks: TODO notes, failing checks, failed runs, and ideas from an agent">
+            Find tasks
+          </a>
           {running ? (
             <button className="btn" disabled={busy} onClick={() => act("stop")}>
               <Icon name="stop" /> Stop

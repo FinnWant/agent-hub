@@ -218,7 +218,7 @@ class Suggestions:
         self.m.sandboxes.get(sandbox_id)
         rows = self.db.query("SELECT * FROM suggestions WHERE sandbox_id = ? ORDER BY "
                              "CASE kind WHEN 'checks' THEN 0 WHEN 'failed' THEN 1 WHEN 'agent' THEN 2 ELSE 3 END, "
-                             "created_at DESC, title", (sandbox_id,))
+                             "created_at DESC, rowid", (sandbox_id,))
         scan = self.db.query_one("SELECT * FROM suggestion_scans WHERE sandbox_id = ?", (sandbox_id,)) or {}
         dismissed = self.db.query_one("SELECT COUNT(*) AS n FROM suggestion_marks WHERE sandbox_id = ? "
                                       "AND action = 'dismissed'", (sandbox_id,))["n"]
