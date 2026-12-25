@@ -356,6 +356,19 @@ def describe(sb: Sandbox, db: Database) -> dict[str, Any]:
     }
 
 
+def due(workspace: Any, sb: Sandbox) -> bool | None:
+    """Whether setup would run before a run starting from what /workspace has checked out now;
+    None when that can't be told (no setup, the sandbox stopped, nothing cloned yet)."""
+    setup = effective(sb).setup
+    if setup is None or sb.state != "running" or not sb.container_id:
+        return None
+    try:
+        digest, _ = setup_hash(workspace, sb, setup, "HEAD")
+    except (WorkspaceError, BackendError):
+        return None
+    return digest != sb.setup_hash
+
+
 def ensure_schema(db: Database) -> None:
     if not getattr(db, "_repo_setup_ready", False):
         db.ensure(SCHEMA_SQL)

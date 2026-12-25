@@ -429,9 +429,13 @@ def test_reload_run_now_mark_done_and_forget(admin, svc, backend, workspace):
     assert r.status_code == 200 and r.json()["setup"]["last"]["state"] == "running"
     d = wait_setup(admin, sid)
     assert d["setup"]["last"]["state"] == "passed" and d["setup"]["last"]["output"] == "ok\n"
-    assert d["setup"]["last"]["run_id"] is None and d["setup"]["done"]
+    assert d["setup"]["last"]["run_id"] is None and d["setup"]["done"] and d["setup"]["due"] is False
+    workspace.blobs = {"package-lock.json": "100644 " + "9" * 40}
+    assert admin.get(f"/api/sandboxes/{sid}/repo-config").json()["setup"]["due"] is True
+    workspace.blobs = {}
 
-    assert admin.post(f"/api/sandboxes/{sid}/setup/forget", headers=CSRF).json()["setup"]["done"] is False
+    forgot = admin.post(f"/api/sandboxes/{sid}/setup/forget", headers=CSRF).json()["setup"]
+    assert forgot["done"] is False and forgot["due"] is True
     assert svc.get(sid).setup_hash is None
     assert admin.post(f"/api/sandboxes/{sid}/setup/done", headers=CSRF).json()["setup"]["done"] is True
 

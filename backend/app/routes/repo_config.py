@@ -15,14 +15,17 @@ from ..workspace import WorkspaceError
 router = APIRouter()
 
 
-def _out(svc, runs, sandbox_id: str) -> dict:
+async def _out(svc, runs, sandbox_id: str) -> dict:
     repo_config.interrupted(runs, sandbox_id)
-    return repo_config.describe(svc.get(sandbox_id), svc.db)
+    sb = svc.get(sandbox_id)
+    out = repo_config.describe(sb, svc.db)
+    out["setup"]["due"] = await asyncio.to_thread(repo_config.due, runs.workspace, sb)
+    return out
 
 
 @router.get("/api/sandboxes/{sandbox_id}/repo-config")
-def get_config(sandbox_id: str, _: Admin, svc: Svc, runs: Runs) -> dict:
-    return _out(svc, runs, sandbox_id)
+async def get_config(sandbox_id: str, _: Admin, svc: Svc, runs: Runs) -> dict:
+    return await _out(svc, runs, sandbox_id)
 
 
 @router.post("/api/sandboxes/{sandbox_id}/repo-config/reload")
@@ -37,7 +40,7 @@ async def reload_config(sandbox_id: str, _: Admin, request: Request, svc: Svc, r
         raise SandboxError(f"Couldn't read kiln.toml: {e}") from e
     svc.db.audit(ip, "repo_config.reload", sandbox_id,
                  detail={"found": info["found"], "commit": info["commit"], "error": (info["error"] or "")[:200]})
-    return _out(svc, runs, sandbox_id)
+    return await _out(svc, runs, sandbox_id)
 
 
 @router.post("/api/sandboxes/{sandbox_id}/setup")
@@ -50,7 +53,7 @@ async def run_setup(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs:
         svc.db.audit(auth.client_ip(request), "setup.run", sandbox_id, ok=False, detail={"error": str(e)[:300]})
         raise
     svc.db.audit(auth.client_ip(request), "setup.run", sandbox_id, detail={"command": repo_config.effective(sb).setup.run[:200]})
-    return _out(svc, runs, sandbox_id)
+    return await _out(svc, runs, sandbox_id)
 
 
 @router.post("/api/sandboxes/{sandbox_id}/setup/stop")
@@ -58,7 +61,7 @@ async def stop_setup(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs
     svc.get(sandbox_id)
     stopped = await repo_config.stop(runs, sandbox_id)
     svc.db.audit(auth.client_ip(request), "setup.stop", sandbox_id, ok=stopped)
-    return _out(svc, runs, sandbox_id)
+    return await _out(svc, runs, sandbox_id)
 
 
 @router.post("/api/sandboxes/{sandbox_id}/setup/done")
@@ -71,13 +74,13 @@ async def mark_setup_done(sandbox_id: str, _: Admin, request: Request, svc: Svc,
         svc.db.audit(auth.client_ip(request), "setup.mark_done", sandbox_id, ok=False, detail={"error": str(e)[:300]})
         raise
     svc.db.audit(auth.client_ip(request), "setup.mark_done", sandbox_id, detail={"hash": digest[:16]})
-    return _out(svc, runs, sandbox_id)
+    return await _out(svc, runs, sandbox_id)
 
 
 @router.post("/api/sandboxes/{sandbox_id}/setup/forget")
-def forget_setup(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs: Runs) -> dict:
+async def forget_setup(sandbox_id: str, _: Admin, request: Request, svc: Svc, runs: Runs) -> dict:
     """Run setup again before the next run, whatever changed."""
     sb = svc.get(sandbox_id)
     svc.db.update_sandbox(sb, setup_hash=None)
     svc.db.audit(auth.client_ip(request), "setup.forget", sandbox_id)
-    return _out(svc, runs, sandbox_id)
+    return await _out(svc, runs, sandbox_id)

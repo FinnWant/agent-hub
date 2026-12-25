@@ -11,6 +11,7 @@ import Runs from "../components/Runs";
 import Files from "../components/Files";
 import Changes from "../components/Changes";
 import Preview from "../components/Preview";
+import RepoConfigCards from "../components/RepoConfig";
 
 type Tab = "runs" | "changes" | "files" | "terminal" | "preview" | "settings";
 const TABS: { id: Tab; label: string }[] = [
@@ -195,6 +196,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
       <AccountSetting sb={sb} system={system} onChanged={onChanged} />
       <TeamSetting sb={sb} system={system} onChanged={onChanged} />
       <BaseBranchSetting sb={sb} onChanged={onChanged} />
+      <RepoConfigCards sb={sb} onChanged={onChanged} />
       <ChecksSetting sb={sb} onChanged={onChanged} />
       <QualitySetting sb={sb} onChanged={onChanged} />
       <FindingsCard sb={sb} />
