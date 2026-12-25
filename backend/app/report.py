@@ -3,6 +3,7 @@ measured itself, so the one can be checked against the other. Stored on the run 
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -56,5 +57,19 @@ def build(run, summary: str | None, stats: dict | None, checkpoints: int, reques
             "approvals": sum(1 for r in requests if r["kind"] == "approval"),
             "compactions": sum(1 for e in events if e.get("kind") == "system" and "compacted" in (e.get("text") or "")),
             "loops": sum(1 for e in events if e.get("kind") == "loop"),
+            "screenshots": 0,
         },
     }
+
+
+def with_screenshots(report_json: str, count: int) -> str:
+    """The stored report with the number of screenshots Kiln kept for the run (they are collected
+    after the report is written)."""
+    try:
+        report = json.loads(report_json)
+    except ValueError:
+        return report_json
+    if not isinstance(report, dict) or not isinstance(report.get("facts"), dict):
+        return report_json
+    report["facts"]["screenshots"] = count
+    return json.dumps(report)

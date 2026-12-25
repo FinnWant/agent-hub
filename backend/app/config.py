@@ -81,7 +81,7 @@ class Settings:
     # Docker: the agenthub user's rootless daemon.
     docker_host: str = os.getenv("DOCKER_HOST", "")
     network_name: str = os.getenv("SANDBOX_NETWORK", "agent-sandboxes")
-    image_version: str = os.getenv("IMAGE_VERSION", "3")
+    image_version: str = os.getenv("IMAGE_VERSION", "4")
     container_runtime: str = os.getenv("CONTAINER_RUNTIME", "")
 
     # Auth. Everything stays locked until both are set (python -m app.set_password).

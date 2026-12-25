@@ -76,6 +76,7 @@ class Quality:
     coverage_cmd: str = ""
     coverage_file: str = "coverage.xml"
     coverage_floor: int = 80
+    screenshots: bool = False   # send the agent back once for screenshots when its change touches the UI
 
     @classmethod
     def load(cls, text: str | None) -> Quality:

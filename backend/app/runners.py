@@ -470,7 +470,8 @@ SYSTEM_PROMPT = (
     "Finish with a short summary under these headings (skip empty ones): Done, Not done, Assumptions, "
     "How to verify, Risks. " + REPORT_STYLE + " "
     "If you start a web server for the owner to preview, it must listen on 0.0.0.0 port {preview_port} "
-    "and keep running in the background."
+    "and keep running in the background. "
+    "When your change affects what a page shows, look at it in a browser as the kiln:screenshots skill says."
 )
 
 
@@ -535,10 +536,12 @@ class ClaudeCodeRunner(ExecRunner):
         """Install this run's hooks (always, so a previous run's hooks never linger)."""
         from .hooks import provision_entries
 
+        from .evidence import shot_entries
         from .team import plugin_entries
 
         entries = provision_entries(run_dir(spec.run_id), spec.run_id, spec.hooks, spec.hook_matchers)
-        await asyncio.to_thread(self.backend.put_tree, spec.container_id, entries + plugin_entries())
+        await asyncio.to_thread(self.backend.put_tree, spec.container_id,
+                                entries + plugin_entries() + shot_entries())
 
     def session_exists(self, spec: RunSpec) -> bool:
         """Claude Code keeps sessions in ~/.claude/projects/<dir>/<id>.jsonl in the sandbox."""
@@ -649,7 +652,8 @@ class ClaudeCodeRunner(ExecRunner):
     def kiln_env(spec: RunSpec) -> dict[str, str]:
         from .hooks import run_reply_dir
 
-        return {"KILN_RUN_DIR": run_dir(spec.run_id), "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
+        return {"KILN_RUN_ID": spec.run_id, "KILN_RUN_DIR": run_dir(spec.run_id),
+                "KILN_REPLY_DIR": run_reply_dir(spec.run_id),
                 "KILN_ASK_WAIT": str(config.settings.ask_wait),
                 "KILN_TOOL_WAIT": str(config.settings.verify_timeout + 120)}
 
