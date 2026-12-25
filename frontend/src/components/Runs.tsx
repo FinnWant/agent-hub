@@ -18,6 +18,7 @@ import { RunChips, RunOptionsButton, RunOptionsPanel, optionsBody, useRunOptions
 import { AttemptOf, AttemptsPanel } from "./AttemptsPanel";
 import { attemptsApi } from "../lib/attempts";
 import { PlaybookPicker, RunOrigin } from "./PlaybookPicker";
+import { IssueRef, PullRequestStatus } from "./PullRequestStatus";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -164,6 +165,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
                 {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
                 {r.parent_run_id && ` · continues ${r.parent_run_id.slice(0, 6)}`}
                 {r.built_on && ` · builds on ${r.built_on.slice(0, 6)}`}
+                <IssueRef item={r} />
                 {r.verify && ` · checks ${r.verify === "passed" ? "pass" : "fail"}`}
                 {r.cost_usd != null && ` · $${r.cost_usd.toFixed(2)}`}
                 {r.review === "pick" && <span className="run-item-pick"> · pick one</span>}
@@ -476,6 +478,7 @@ function QueueList({ sb, queue, onChange }: { sb: Sandbox; queue: TaskQueue; onC
                 <span className="muted"> · {t.attachments.length} file{t.attachments.length === 1 ? "" : "s"}</span>
               )}
             </span>
+            <IssueRef item={t} link />
             <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={busy || i === 0}
               aria-label="Move up" title="Move up" onClick={() => act(() => api.moveQueued(sb.id, t.id, -1))}>
               <Icon name="arrowUp" size={14} />
@@ -692,6 +695,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           <RunOrigin run={run} />
           <span>run {run.id}</span>
         </div>
+        <PullRequestStatus run={run} onOpen={onOpen} />
         {!active && <ReviewBar run={run} where="runs" onChange={(r) => { setRun(r); onChange(r); }} />}
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}
         {!active && run.report && !(run.role === "attempts" && !run.commit_sha) && (

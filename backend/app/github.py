@@ -1,8 +1,8 @@
-"""Pull requests for a run's branch, with the GitHub credential held on the server: open (or
-find), read, merge and close one.
+"""GitHub's REST API, called on the host with the credential held on the server: opening, reading,
+merging and closing pull requests, comments, and reading checks and issues.
 
-Only REST calls live here; the branch itself is pushed by workspace.push, which never touches
-anything but `agent/<run-id>`. Merging goes through GitHub, so its branch protection decides.
+Branches are pushed by workspace.push, which never touches anything but `agent/<run-id>` branches.
+Merging goes through GitHub, so its branch protection decides.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ TIMEOUT = 30
 
 
 class GitHubError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # GitHub's HTTP status, when it answered
 
 
 def repo_slug(url: str) -> tuple[str, str]:
@@ -54,7 +56,7 @@ def request(method: str, path: str, body: dict[str, Any] | None = None, *, token
             data = {}
         detail = "; ".join(str(x.get("message", x)) if isinstance(x, dict) else str(x)
                            for x in data.get("errors", [])) or data.get("message") or e.reason
-        raise GitHubError(f"GitHub said {e.code}: {detail}") from e
+        raise GitHubError(f"GitHub said {e.code}: {detail}", e.code) from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise GitHubError(f"Couldn't reach GitHub: {e}") from e
 
@@ -91,9 +93,11 @@ def pr_body(run: Run) -> str:
     return "\n".join(out)[:60000]
 
 
-def open_pull_request(repo_url: str, run: Run, draft: bool = False) -> str:
+def open_pull_request(repo_url: str, run: Run, draft: bool = False, title: str | None = None,
+                      extra: str = "") -> str:
     """Open a pull request of the run's branch into its base branch; if one is already open for
-    that branch, return it instead. Returns the pull request's URL."""
+    that branch, return it instead. Returns the pull request's URL. `extra` is added to the body
+    (e.g. "Closes #12")."""
     owner, repo = repo_slug(repo_url)
     if not (run.branch and run.base_branch):
         raise GitHubError("This run has no branch to open a pull request for")
@@ -103,8 +107,9 @@ def open_pull_request(repo_url: str, run: Run, draft: bool = False) -> str:
     except github_auth.GitHubAuthError as e:
         raise GitHubError(str(e)) from e
     try:
-        pr = request("POST", base, {"title": pr_title(run), "head": run.branch, "base": run.base_branch,
-                                    "body": pr_body(run), "draft": draft}, token=token)
+        body = pr_body(run) + (f"\n\n{extra}" if extra else "")
+        pr = request("POST", base, {"title": title or pr_title(run), "head": run.branch, "base": run.base_branch,
+                                    "body": body, "draft": draft}, token=token)
     except GitHubError as e:
         if "already exists" not in str(e):
             raise
@@ -117,6 +122,71 @@ def open_pull_request(repo_url: str, run: Run, draft: bool = False) -> str:
     if not url or not str(url).startswith("https://github.com/"):
         raise GitHubError("GitHub didn't return the pull request's address")
     return str(url)
+
+
+def paged(path: str, *, token: str | None, max_pages: int = 5) -> tuple[list[Any], bool]:
+    """Every item of a listing, 100 a page, up to `max_pages` pages. Returns (items, complete)."""
+    out: list[Any] = []
+    sep = "&" if "?" in path else "?"
+    for page in range(1, max_pages + 1):
+        got = request("GET", f"{path}{sep}per_page=100&page={page}", token=token)
+        if not isinstance(got, list):
+            raise GitHubError("GitHub sent something other than a list")
+        out += got
+        if len(got) < 100:
+            return out, True
+    return out, False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def text_tail(path: str, *, token: str | None, keep: int = 20_000, max_bytes: int = 50 * 2**20) -> str:
+    """The last `keep` bytes of a plain-text download such as a job's log. GitHub answers with a
+    redirect to short-lived storage; the token goes to api.github.com only, never to where it
+    redirects."""
+    if not token:
+        raise GitHubError("No GitHub access is set up on the server")
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {token}", "User-Agent": "kiln",
+                                                      "X-GitHub-Api-Version": "2022-11-28"})
+    try:
+        resp = opener.open(req, timeout=TIMEOUT)
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+        if not location:
+            raise GitHubError(f"GitHub said {e.code} for the log", e.code) from e
+        if urlsplit(location).scheme != "https":
+            raise GitHubError("GitHub sent the log to a non-HTTPS address") from e
+        try:
+            resp = urllib.request.urlopen(urllib.request.Request(location, headers={"User-Agent": "kiln"}),  # noqa: S310
+                                          timeout=TIMEOUT)
+        except (urllib.error.URLError, TimeoutError) as e2:
+            raise GitHubError(f"Couldn't download the log: {e2}") from e2
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise GitHubError(f"Couldn't reach GitHub: {e}") from e
+    tail, total = b"", 0
+    with resp:
+        while total < max_bytes:
+            chunk = resp.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            tail = (tail + chunk)[-keep:]
+    return tail.decode("utf-8", "replace")
+
+
+def comment(repo_url: str, number: int, body: str, access: github_auth.Access) -> None:
+    """A plain comment on an issue or pull request (they share the issues API)."""
+    owner, repo = repo_slug(repo_url)
+    try:
+        token = github_auth.token_for(repo_url, access)
+    except github_auth.GitHubAuthError as e:
+        raise GitHubError(str(e)) from e
+    request("POST", f"/repos/{quote(owner)}/{quote(repo)}/issues/{int(number)}/comments",
+            {"body": body[:60000]}, token=token)
 
 
 PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]{1,9})/?")

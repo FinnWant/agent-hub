@@ -143,7 +143,7 @@ def test_minting_errors_say_what_to_fix(app_mode, monkeypatch):
         return (200, {"id": 77}) if method == "GET" else (422, {"message": "permissions not granted"})
 
     monkeypatch.setattr(github_auth, "call", refuse)
-    with pytest.raises(github_auth.GitHubAuthError, match="Contents and Pull requests"):
+    with pytest.raises(github_auth.GitHubAuthError, match="needs contents: write"):
         github_auth.token_for("https://github.com/example/playground", "write")
 
 

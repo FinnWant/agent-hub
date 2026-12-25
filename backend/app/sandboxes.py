@@ -233,7 +233,8 @@ class SandboxService:
                         verify_cmd: str | None = None, budget_usd: float | None = None,
                         approval_rules: str | None = None, base_branch: str | None = None,
                         account: str | None = None, quality: dict | None = None,
-                        team: bool | None = None) -> Sandbox:
+                        team: bool | None = None, follow_prs: bool | None = None,
+                        take_issues: bool | None = None) -> Sandbox:
         """verify_cmd: None leaves it, "" removes the checks. quality: the fields given change
         (protected is text, one pattern per line)."""
         sb = self.get(sandbox_id)
@@ -257,6 +258,10 @@ class SandboxService:
             changes["account"] = account
         if team is not None and team != sb.team:
             changes["team"] = team
+        if follow_prs is not None and follow_prs != sb.follow_prs:
+            changes["follow_prs"] = follow_prs
+        if take_issues is not None and take_issues != sb.take_issues:
+            changes["take_issues"] = take_issues
         if quality:
             from dataclasses import replace
 

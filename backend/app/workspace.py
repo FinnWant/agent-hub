@@ -825,8 +825,10 @@ class GitWorkspace:
 
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool:
         """`explicit`: the owner asked for this push (e.g. to open a pull request), so the
-        sandbox's automatic-push setting doesn't apply."""
+        sandbox's automatic-push setting doesn't apply. A run with `push_to` (fixing a pull
+        request) goes to that existing branch instead of its own, only as a fast-forward."""
         branch = run.branch or ""
+        target = run.push_to or branch
         if not ((sb.allow_push or explicit) and sb.repo_url):
             return False
         if not github_auth.configured():
@@ -835,20 +837,43 @@ class GitWorkspace:
         if not github_repo(sb.repo_url):
             log("Push is only supported for github.com repositories; skipped")
             return False
-        if not BRANCH_RE.fullmatch(branch):  # never main/master or anything else
-            raise WorkspaceError(f"Refusing to push unexpected branch {branch!r}")
+        if not (BRANCH_RE.fullmatch(branch) and BRANCH_RE.fullmatch(target)):  # never main/master or anything else
+            raise WorkspaceError(f"Refusing to push unexpected branch {branch!r} to {target!r}")
         with tempfile.TemporaryDirectory(prefix="ah-push-") as tmp:
             try:
                 repo = export_branch(self.backend, sb, branch, None, tmp)
             except BackendError as e:
                 raise WorkspaceError(str(e)) from e
-            log(f"Pushing {branch} to {sb.repo_url}")
-            ref = f"refs/heads/{branch}"
+            if target != branch:
+                self._fast_forward_only(sb.repo_url, repo, tmp, branch, target)
+            log(f"Pushing {branch} to {sb.repo_url}" + (f" as {target}" if target != branch else ""))
             # Exactly one branch, no force, explicit URL (no remotes or config from the sandbox).
-            self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"{ref}:{ref}"], home=tmp, cwd=repo,
-                      url=sb.repo_url, access="write")
-        log(f"Pushed {branch}")
+            try:
+                self._git(["push", "--quiet", "--no-verify", sb.repo_url, f"refs/heads/{branch}:refs/heads/{target}"],
+                          home=tmp, cwd=repo, url=sb.repo_url, access="write")
+            except WorkspaceError as e:
+                if target != branch and ("non-fast-forward" in str(e) or "fetch first" in str(e)):
+                    raise WorkspaceError(f"{target} changed on GitHub meanwhile; Kiln never force-pushes, so "
+                                         f"the work stays on {branch}") from e
+                raise
+        log(f"Pushed {branch}" + (f" to {target}" if target != branch else ""))
         return True
+
+    def _fast_forward_only(self, url: str, repo: str, tmp: str, branch: str, target: str) -> None:
+        """Before pushing `branch` onto the remote `target`: `target` must exist there and be an
+        ancestor of `branch`, so the push only adds commits."""
+        try:
+            self._git(["fetch", "--quiet", "--no-tags", url, f"refs/heads/{target}:refs/kiln/target"],
+                      home=tmp, cwd=repo, url=url, access="read")
+        except WorkspaceError as e:
+            if "couldn't find remote ref" in str(e).lower():
+                raise WorkspaceError(f"{target} is no longer on GitHub (merged or deleted?); not pushing") from e
+            raise
+        try:
+            host_git(["merge-base", "--is-ancestor", "refs/kiln/target", f"refs/heads/{branch}"], home=tmp, cwd=repo)
+        except WorkspaceError as e:
+            raise WorkspaceError(f"{target} on GitHub has commits that {branch} doesn't have, so pushing it would "
+                                 f"not be a fast-forward; Kiln never force-pushes, so the work stays on {branch}") from e
 
     def _git(self, args: list[str], home: str, cwd: str | None = None, url: str = "",
              access: github_auth.Access = "read") -> str:
@@ -1011,10 +1036,12 @@ class FakeWorkspace:
     def push(self, sb: Sandbox, run: Run, log, explicit: bool = False) -> bool:
         if not ((sb.allow_push or explicit) and sb.repo_url):
             return False
-        if not BRANCH_RE.fullmatch(run.branch or ""):
+        if not BRANCH_RE.fullmatch(run.branch or "") or (run.push_to and not BRANCH_RE.fullmatch(run.push_to)):
             raise WorkspaceError("bad branch")
         self.pushed.append(run.branch or "")
-        log(f"Pushed {run.branch}")
+        if run.push_to:
+            self.pushed_to = getattr(self, "pushed_to", []) + [(run.branch, run.push_to)]
+        log(f"Pushed {run.branch}" + (f" to {run.push_to}" if run.push_to else ""))
         return True
 
 

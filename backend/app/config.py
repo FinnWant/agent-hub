@@ -170,6 +170,11 @@ class Settings:
     tidy_archive_days: int = _int("TIDY_ARCHIVE_DAYS", 30)          # Tidy up offers to archive older runs
     housekeeping_interval: int = _int("HOUSEKEEPING_INTERVAL", 60 * 60)  # seconds; 0: no background pass
     background_jobs: bool = _bool("BACKGROUND_JOBS", True)  # schedules, following PRs, taking issues
+    # Following pull requests: how often (seconds) their state, checks and reviews are read, and how
+    # many fixes Kiln queues for one pull request before it leaves it to you.
+    pr_poll_interval: int = _int("PR_POLL_INTERVAL", 120)
+    pr_max_fixes: int = _int("PR_MAX_FIXES", 3)
+    issue_poll_interval: int = _int("ISSUE_POLL_INTERVAL", 300)  # seconds, for sandboxes that take issues
     mission_max_builders: int = _int("MISSION_MAX_BUILDERS", 3)
     mission_max_tasks: int = _int("MISSION_MAX_TASKS", 12)
     mission_plan_gate: int = _int("MISSION_PLAN_GATE", 3)

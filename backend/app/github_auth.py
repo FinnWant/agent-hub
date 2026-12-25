@@ -33,14 +33,30 @@ API = "https://api.github.com"
 TIMEOUT = 30
 REFRESH_BEFORE = 600  # seconds: a cached token this close to expiry is replaced
 
-Access = Literal["read", "write", "pr", "merge"]
+Access = Literal["read", "write", "pr", "merge", "ci", "issues"]
 # The only permissions a token is ever asked for; the app should be given exactly these.
+# "ci" reads a pull request's checks, commit statuses and Actions job logs; "issues" reads issues
+# and comments on them.
 PERMISSIONS: dict[str, dict[str, str]] = {
     "read": {"contents": "read"},
     "write": {"contents": "write"},
     "pr": {"pull_requests": "write"},
     # Merging a pull request writes to its base branch, so GitHub wants both.
     "merge": {"contents": "write", "pull_requests": "write"},
+    "ci": {"checks": "read", "statuses": "read", "actions": "read"},
+    "issues": {"issues": "write"},
+}
+# What the app needs, for its settings page and set_github_app's check: the highest level of each.
+APP_PERMISSIONS: dict[str, str] = {"contents": "write", "pull_requests": "write", "checks": "read",
+                                   "statuses": "read", "actions": "read", "issues": "write"}
+# The same for a fine-grained token, in the words of GitHub's token settings page.
+TOKEN_NEEDS: dict[str, str] = {
+    "read": "Contents: read",
+    "write": "Contents: read and write",
+    "pr": "Pull requests: read and write",
+    "ci": "Commit statuses: read and Actions: read (and Checks: read, if your token settings offer it)",
+    "merge": "Contents: read and write, and Pull requests: read and write",
+    "issues": "Issues: read and write",
 }
 SLUG_RE = re.compile(r"/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
@@ -184,8 +200,9 @@ def installation_token(owner: str, repo: str, access: Access) -> str:
     token = out.get("token") if isinstance(out, dict) else None
     if status != 201 or not isinstance(token, str) or not token:
         msg = out.get("message") if isinstance(out, dict) else None
-        hint = (" Check that the app has the Contents and Pull requests permissions (read and write), "
-                "and that you accepted them on the installation." if status in (403, 422) else "")
+        needs = ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in PERMISSIONS[access].items())
+        hint = (f" This step needs {needs}. Check that the app has it, and that you accepted the app's "
+                "permissions on the installation." if status in (403, 422) else "")
         raise GitHubAuthError(f"GitHub wouldn't give a token for {owner}/{repo} ({status}: "
                               f"{msg or 'no detail'}).{hint}")
     with _lock:
