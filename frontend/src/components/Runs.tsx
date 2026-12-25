@@ -13,6 +13,7 @@ import { AgentMap } from "./AgentMap";
 import { AttachButton, AttachmentList, PendingAttachments, useAttachments } from "./Attachments";
 import { RunTitle, TidyDialog, runTitle } from "./Housekeeping";
 import { RUNS_CHANGED_EVENT } from "./SidebarActivity";
+import { ReviewBar, ReviewTag } from "./ReviewBar";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -96,7 +97,8 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
     }
   };
   const selected = picked ?? runs?.[0]?.id ?? null;
-  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at) ?? null;
+  const latestWork = runs?.find((r) => r.state === "succeeded" && r.commit_sha && r.branch && !r.tidied_at
+    && r.review !== "merged" && r.review !== "discarded") ?? null;
   const pushable = !!sb.repo_url && /^https:\/\/github\.com\//.test(sb.repo_url) && !!system?.agent.github_token;
   // A mission's builders aren't in the list (they belong to their lead's run): fetch one when opened.
   const [linked, setLinked] = useState<Run | null>(null);
@@ -142,6 +144,7 @@ export default function Runs({ sb, system }: { sb: Sandbox; system: SystemInfo |
                 {r.pinned && <span className="run-item-pin" title="Pinned"><Icon name="pin" size={12} /></span>}
               </span>
               <span className="run-item-meta">
+                <ReviewTag review={r.review} />
                 {r.role === "lead" && "Mission · "}{STATE_LABEL[r.state]} · {ago(r.created_at)}
                 {r.parent_run_id && ` · continues ${r.parent_run_id.slice(0, 6)}`}
                 {r.built_on && ` · builds on ${r.built_on.slice(0, 6)}`}
@@ -627,6 +630,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
           {run.pushed && <span className="pushed">pushed</span>}
           <span>run {run.id}</span>
         </div>
+        {!active && <ReviewBar run={run} where="runs" onChange={(r) => { setRun(r); onChange(r); }} />}
         {run.error && !active && <div className="banner banner-danger" style={{ marginTop: 10 }}><div>{run.error}</div></div>}
         {!active && run.report && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />

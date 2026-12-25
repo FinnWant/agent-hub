@@ -203,6 +203,7 @@ def test_comments_go_to_a_continuation_and_the_loop_repeats(admin, runs):
     cont = out["started"]
     assert cont["parent_run_id"] == rid and cont["source"] == f"review:{rid}"
     prompt = cont["prompt"]
+    assert prompt.startswith("Address the review comments on: add a README section\n\n")
     assert "1. `README.md`, line 4 of the old version (removed)" in prompt
     assert "2. `src/app.py`, lines 2–3" in prompt
     assert '```diff\n+    """Say hello."""\n+    return f"Hello, {name}!"\n```' in prompt

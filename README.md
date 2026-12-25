@@ -107,14 +107,15 @@ sudo systemctl restart agent-hub
   **Workflows** off, so agent branches can't change GitHub Actions workflows (and keep
   `on: push` workflows in those repositories limited to protected branches). Turn on branch
   protection for `main` in those repositories as a second line of defence. Pushing is off per
-  sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** button, also
-  give it **Pull requests: read and write**.
+  sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** and **Merge**
+  buttons, also give it **Pull requests: read and write**.
 
 ### GitHub App (recommended)
 
 With a GitHub App, Kiln holds no long-lived GitHub token. For each clone, push or pull request
 it asks GitHub for a token that works for **that one repository**, with only the permission that
-step needs (read, write, or pull requests), and that **expires within an hour**. Agent pushes
+step needs (read, write, pull requests, or contents and pull requests to merge one), and that
+**expires within an hour**. Agent pushes
 and pull requests show as the app's bot, so you can approve them under branch protection.
 
 Put agent repositories in their own GitHub organization (a free one is fine) and install the
@@ -210,6 +211,8 @@ curl -b jar $API/audit
 | `WS /api/runs/{id}/events` | Backlog then live events, batched every 150 ms, as `{"events": [...]}` |
 | `GET /api/sandboxes/{id}/files?path=` | Directory listing or file content (read-only, capped) |
 | `GET /api/runs/{id}/diff` | The run's branch vs its base: per-file counts and the patch |
+| `GET /api/runs/{id}/review` · `POST …/review/comments` · `PATCH`/`DELETE …/review/comments/{cid}` · `PUT …/review/note` | Review: comments on lines of the diff and the general note |
+| `POST /api/runs/{id}/review/send` · `merge` · `discard` · `reopen` | Send comments back to the agent; merge (`method`); discard (`close_pr`); undo a discard |
 | `GET /api/sandboxes/{id}/preview` · `POST`/`DELETE …/preview/static` | Preview status; static file server |
 | `POST /api/sandboxes/{id}/measure` · `POST /api/system/prune` | Measure workspace now; clean up disk |
 | `WS /api/events` | Notification events for open windows and the Windows app |
@@ -493,6 +496,27 @@ handy for browsing a repository's files before anything has run.
   click counts as consent, whatever the automatic-push setting) and opens a pull request into
   the run's base branch, described from its handoff report. One that's already open for the
   branch is reused.
+- **Review:** a run that finishes with commits is **Ready for review**, on its run panel, in the
+  run list and in the notification. The Changes tab opens on it. From there:
+  - **Merge.** Without a repository, Kiln merges the run's branch into the base branch in
+    `/workspace`: a fast-forward if the base hasn't moved, else a merge commit. Only on a clean
+    working tree; on a conflict nothing changes and the conflicting files are listed. With a
+    GitHub repository, Kiln never pushes the base branch: it opens a pull request if there isn't
+    one and merges it through GitHub (`MERGE_METHOD`, squash by default, or chosen in the
+    dialog), then syncs the sandbox. It merges only when GitHub says the pull request is
+    mergeable and nothing (reviews, required checks, a base that moved on) is outstanding;
+    otherwise it says why and changes nothing. Branch protection is never bypassed. The runs
+    the merged one built on are marked merged too.
+  - **Request changes.** Click a line number (on a phone, tap the line), and another for a
+    range, to comment on it; add one general note if you like. **Send N comments to the agent**
+    continues the run with every comment, its file, lines and the code it points at, in the
+    prompt (queued if a run is going). The comments stay on the diff, marked sent, with a link to
+    the run that took them.
+  - **Discard.** After confirming, new runs don't build on it and Tidy up can delete its
+    branch. If it has an open pull request, closing it is a separate choice in the same dialog.
+    **Reopen** undoes a discard.
+
+  Merges, sends, discards and closed pull requests are in the audit log.
 - **Queue:** while a run is going, the composer adds tasks to the sandbox's queue; each starts
   when the run before it ends, fresh from the base branch or continuing that run. The queue
   pauses itself when a run doesn't succeed or its checks fail, with the reason, and waits for
@@ -529,10 +553,10 @@ in the audit log with its size and SHA-256.
   line. Pinned runs stay at the top of the list. Archived runs leave the list (**Archived (n)**
   shows them) and new runs no longer build on them.
 - **Tidy up** (Runs tab) shows what it would do, in groups you choose, before doing anything:
-  delete branches whose work is in the base branch (and their checkpoints); remove builder
-  worktrees and scratch directories of finished runs; archive runs older than
-  `TIDY_ARCHIVE_DAYS` (30); and, off by default, delete the unmerged branches of runs you
-  archived. It never touches a run that's going or its mission, a pinned run, the run new work
+  delete branches whose work is in the base branch or was merged through Review (and their
+  checkpoints); remove builder worktrees and scratch directories of finished runs; archive runs
+  older than `TIDY_ARCHIVE_DAYS` (30); and, off by default, delete the unmerged branches of runs
+  you archived or discarded. It never touches a run that's going or its mission, a pinned run, the run new work
   builds on, the newest run, the branch checked out in `/workspace`, or the base branch. A run
   whose branch was removed can't be continued or diffed any more. Every `HOUSEKEEPING_INTERVAL`
   (an hour) Kiln expires unsent attachments and removes leftover worktrees and scratch
