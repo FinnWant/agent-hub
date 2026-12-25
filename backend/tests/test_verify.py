@@ -69,7 +69,7 @@ def test_runs_without_checks_are_unchanged(admin, svc, backend):
     sb = make_sandbox(admin)
     done = wait_final(admin, start(admin, sb["id"]).json()["id"])
     assert done["verify"] is None and done["verify_cmd"] is None
-    assert run_message(svc.db.get_run(done["id"]), "demo")["title"] == "demo: run finished"
+    assert run_message(svc.db.get_run(done["id"]), "demo")["title"] == "demo: ready for review"
     assert not any(e.get("kind") == "check" for e in admin.get(f"/api/runs/{done['id']}/log").json())
 
 

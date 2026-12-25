@@ -219,6 +219,39 @@ else
 fi
 """
 
+# Review: a run's branch into the base branch, in a sandbox without a repository (one with a
+# repository merges through a pull request instead). Only from a clean tree; a fast-forward when
+# the base hasn't moved, else a merge commit. /workspace ends up on the base branch; a conflict
+# puts it back as it was.
+MERGE_BASE_SCRIPT = """set -e
+git rev-parse -q --verify "refs/heads/$AH_BRANCH^{commit}" >/dev/null || { echo NOBRANCH; exit 0; }
+git rev-parse -q --verify "refs/heads/$AH_BASE^{commit}" >/dev/null || { echo NOBASE; exit 0; }
+[ -z "$(git status --porcelain)" ] || { echo "DIRTY $(git symbolic-ref --short -q HEAD || echo HEAD)"; exit 0; }
+before=$(git rev-parse "refs/heads/$AH_BASE")
+tip=$(git rev-parse "refs/heads/$AH_BRANCH")
+if git merge-base --is-ancestor "$tip" "$before"; then echo "ALREADY $before"; exit 0; fi
+orig=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
+if git merge-base --is-ancestor "$before" "$tip"; then
+  if [ "$orig" = "$AH_BASE" ]; then
+    git -c core.hooksPath=/dev/null merge -q --ff-only "$tip"
+  else
+    git update-ref "refs/heads/$AH_BASE" "$tip" "$before"
+    git checkout -q "$AH_BASE"
+  fi
+  echo "FF $before $tip"; exit 0
+fi
+git checkout -q "$AH_BASE"
+if git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit -m "$AH_MSG" "$tip" >/dev/null 2>&1; then
+  echo "MERGED $before $(git rev-parse HEAD)"
+else
+  files=$(git diff --name-only --diff-filter=U || true)
+  git merge --abort 2>/dev/null || git reset -q --hard "$before"
+  git checkout -q "$orig"
+  echo CONFLICT
+  printf '%s\\n' "$files" | head -n 50
+fi
+"""
+
 UNMERGE_SCRIPT = """set -e
 [ "$(git symbolic-ref --short -q HEAD)" = "$AH_LEAD" ] || { echo ELSEWHERE; exit 0; }
 git reset -q --hard "$AH_SHA"
@@ -553,6 +586,25 @@ class GitWorkspace:
             return "conflict", [f for f in out[i + 1:] if f.strip()]
         return word.lower(), " ".join(rest)
 
+    def merge_into_base(self, sb: Sandbox, run: Run, message: str) -> tuple[str, str | list[str]]:
+        """The run's branch into its base branch in /workspace (a sandbox without a repository).
+        ("ff", new head) | ("merged", merge commit) | ("already", base head) |
+        ("conflict", files) | ("dirty", branch checked out) | ("nobranch", "") | ("nobase", "")."""
+        branch, base = run.branch or "", run.base_branch or ""
+        if not BRANCH_RE.fullmatch(branch) or not valid_branch(base):
+            raise WorkspaceError("Unexpected branch name")
+        out = self._sh(sb, MERGE_BASE_SCRIPT, {"AH_BRANCH": branch, "AH_BASE": base, "AH_MSG": message}).splitlines()
+        i = next((n for n, line in enumerate(out) if line.split()[:1] and line.split()[0] in
+                  ("FF", "MERGED", "ALREADY", "CONFLICT", "DIRTY", "NOBRANCH", "NOBASE")), None)
+        if i is None:
+            raise WorkspaceError("The merge said nothing")
+        word, *rest = out[i].split()
+        if word == "CONFLICT":
+            return "conflict", [f for f in out[i + 1:] if f.strip()]
+        if word in ("FF", "MERGED"):
+            return word.lower(), rest[-1]
+        return word.lower(), " ".join(rest)
+
     def is_clean(self, sb: Sandbox) -> bool:
         return self._sh(sb, '[ -z "$(git status --porcelain)" ] && echo CLEAN || echo DIRTY',
                         timeout=60).splitlines()[-1] == "CLEAN"
@@ -731,6 +783,15 @@ class FakeWorkspace:
     def merge(self, sb: Sandbox, lead: Run, run: Run, message: str) -> tuple[str, str | list[str]]:
         self.merged = getattr(self, "merged", []) + [run.branch]
         return self.merge_result
+
+    merge_base_result: tuple[str, str | list[str]] | None = None  # None: a fast-forward
+
+    def merge_into_base(self, sb: Sandbox, run: Run, message: str) -> tuple[str, str | list[str]]:
+        self.merged_into_base = getattr(self, "merged_into_base", []) + [run.branch]
+        if self.merge_base_result is not None:
+            return self.merge_base_result
+        self.head_branch = run.base_branch
+        return "ff", (run.commit_sha or "c" * 40)
 
     clean = True
 

@@ -93,6 +93,8 @@ def run(state, **kw):
 def test_run_messages():
     ok = run_message(run("succeeded", commit_sha="abcdef1234", pushed=True), "api")
     assert ok["kind"] == "run.finished" and ok["title"] == "api: run finished"
+    assert run_message(run("succeeded", commit_sha="abcdef1234", review="ready"), "api")["title"] == \
+        "api: ready for review"
     assert ok["body"] == "Add a README section · committed abcdef1, pushed"
     assert run_message(run("succeeded"), "api")["body"].endswith("no changes")
     bad = run_message(run("timed_out", error="Time limit reached"), "api")
@@ -108,7 +110,7 @@ def test_run_finish_reaches_open_windows(admin):
         deadline = time.monotonic() + 10
         while not got and time.monotonic() < deadline:
             got = ws.receive_json()["events"]
-    assert got[0]["kind"] == "run.finished" and got[0]["title"] == "api: run finished"
+    assert got[0]["kind"] == "run.finished" and got[0]["title"] == "api: ready for review"
     assert got[0]["url"] == f"/sandboxes/{sb['id']}/runs?run={got[0]['run']}"  # opens the run itself
 
 

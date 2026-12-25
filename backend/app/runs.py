@@ -246,9 +246,11 @@ class RunManager:
 
     def latest_work(self, sandbox_id: str) -> Run | None:
         """The newest succeeded run of the sandbox that committed something: by default a new run
-        builds on its work (unless that's in the base branch already, see workspace.prepare)."""
+        builds on its work (unless that's in the base branch already, see workspace.prepare). Work
+        the owner merged (squashed, perhaps) or discarded isn't built on."""
         for r in self.db.list_runs(sandbox_id=sandbox_id, limit=50):
-            if r.state == "succeeded" and r.commit_sha and r.branch and not r.archived and not r.tidied_at:
+            if r.state == "succeeded" and r.commit_sha and r.branch and not r.archived and not r.tidied_at \
+                    and r.review not in ("merged", "discarded"):
                 return r
         return None
 
