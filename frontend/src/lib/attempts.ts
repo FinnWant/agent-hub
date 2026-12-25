@@ -45,7 +45,7 @@ export const attemptsApi = {
   /** Queue a task; with `attempts` > 1 it starts as attempts. */
   enqueue: (sandboxId: string, body: Limits & { prompt: string; continue_previous?: boolean; attachments?: string[];
     model?: string; effort?: Effort; attempts?: number; models?: (string | null)[];
-    fresh?: boolean; playbook_id?: string }) =>
+    fresh?: boolean; playbook_id?: string; mode?: "single" | "mission" }) =>
     request<TaskQueue>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/queue`, body),
 };
 

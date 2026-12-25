@@ -237,7 +237,7 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
   const queueing = !!busyRun;
   const attemptsBlocked = continuing || (queueing && carryOn)
     ? "Attempts each start from the latest work or the base branch, so they can't continue a run."
-    : mode === "mission" && !queueing ? "Missions and attempts don't combine: a mission already splits the work across builders."
+    : mode === "mission" && (!queueing || playbookId) ? "Missions and attempts don't combine: a mission already splits the work across builders."
     : null;
   const choice = optionsBody(opts, !attemptsBlocked);
 
@@ -263,10 +263,12 @@ function Composer({ sb, system, busyRun, continuing, latestWork, onClearContinue
         onQueued(await attemptsApi.enqueue(sb.id, { prompt: prompt.trim(), ...limits, continue_previous: carryOn,
           ...(files.ids.length ? { attachments: files.ids } : {}), ...choice.choice,
           ...(several ? { attempts: several.count, models: several.models } : {}),
-          ...(playbookId ? { playbook_id: playbookId, ...(fresh ? { fresh: true } : {}) } : {}) }));
+          ...(playbookId ? { playbook_id: playbookId, ...(fresh ? { fresh: true } : {}),
+            ...(mode === "mission" && !carryOn ? { mode } : {}) } : {}) }));
         files.clear();
         setPrompt("");
         setPlaybookId(null);
+        setFresh(false);
         setCarryOn(false);
         opts.done();
         return;
