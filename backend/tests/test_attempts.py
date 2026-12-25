@@ -194,6 +194,7 @@ def test_limits_and_what_doesnt_combine(admin, runs, settings):
     assert admin.get(f"/api/sandboxes/{small['id']}/attempts/limit").json()["limit"] == 2
     # one group holds the sandbox's run slot
     runs.runners["claude-code"].scale = 1.0
+    assert start(admin, sb["id"], count=2, playbook_id="0" * 12).status_code == 404
     group = start(admin, sb["id"], count=2).json()["group"]
     r = admin.post(f"/api/sandboxes/{sb['id']}/runs", json={"prompt": "y"}, headers=CSRF)
     assert r.status_code == 409 and group["id"] in r.json()["detail"]
@@ -237,6 +238,32 @@ def test_discarding_keeps_none(admin, runs, workspace):
     assert {a["review"] for a in r.json()["attempts"]} == {"discarded"}
     assert workspace.worktrees == set()
     assert admin.post(f"/api/runs/{group['id']}/attempts/discard", headers=CSRF).status_code == 409
+
+
+def test_the_group_sets_up_once_for_its_attempts_and_they_take_kiln_toml_checks(admin, svc, runs, backend,
+                                                                                 workspace):
+    sb = big_sandbox(admin)
+    workspace.base_files = {"main": {"kiln.toml": '[setup]\nrun = "npm ci"\n\n[checks]\nrun = "npm test"\n'}}
+    group = start(admin, sb["id"], count=2).json()["group"]
+    done = wait_final(admin, group["id"])
+    assert done["state"] == "succeeded"
+    setups = [argv for argv, _ in backend.stream_calls if argv[:1] == ["/usr/bin/setsid"]]
+    assert [argv[-1] for argv in setups] == ["npm ci"] and svc.get(sb["id"]).setup_hash
+    assert {a["verify_cmd"] for a in group_view(admin, group["id"])["attempts"]} == {"npm test"}
+
+
+def test_the_picked_attempts_screenshots_go_to_the_group(admin, svc, runs):
+    sb = big_sandbox(admin)
+    group = start(admin, sb["id"], count=2).json()["group"]
+    wait_final(admin, group["id"])
+    a1, a2 = group_view(admin, group["id"])["attempts"]
+    for rid in (a1["id"], a2["id"]):
+        svc.db.execute("INSERT INTO evidence (id, run_id, sandbox_id, source_run, file, name, mime, width, height, "
+                       "size, sha256, taken_at, created_at) VALUES (?, ?, ?, ?, '01.png', 'home', 'image/png', 1, 1, "
+                       "1, 'x', 1, 1)", (rid[:8] + "abcd1234", rid, sb["id"], rid))
+    admin.post(f"/api/runs/{group['id']}/attempts/{a2['id']}/pick", headers=CSRF)
+    assert [r["source_run"] for r in runs.evidence.list(group["id"])] == [a2["id"]]
+    assert runs.evidence.list(a2["id"]) == [] and len(runs.evidence.list(a1["id"])) == 1
 
 
 def restart_state(svc, sb_id, attempts):

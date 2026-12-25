@@ -285,6 +285,10 @@ class Evidence:
             self._unlink(row["id"])
         return len(rows)
 
+    def move(self, from_run: str, to_run: str) -> int:
+        """Give one run's screenshots to another: a picked attempt's go to its group's run."""
+        return self.db.execute("UPDATE evidence SET run_id = ? WHERE run_id = ?", (to_run, from_run))
+
     def delete_for_run(self, run_id: str) -> int:
         return self.delete_rows(self.db.query("SELECT id FROM evidence WHERE run_id = ?", (run_id,)))
 
@@ -426,7 +430,10 @@ class Evidence:
 def gate_applies(run: Run) -> bool:
     from .quality import Quality
 
-    return Quality.load(run.quality).screenshots and run.role != "builder"
+    from .runs import SUB_ROLES
+
+    # A builder's lead takes the screenshots; attempts share one preview port and may not start it.
+    return Quality.load(run.quality).screenshots and run.role not in SUB_ROLES
 
 
 GATE_MESSAGE = (

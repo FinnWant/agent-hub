@@ -322,11 +322,16 @@ class Attempts:
                            prev_head=group.prev_head, built_on=built_on)
         if not sb.base_branch:
             self.db.update_sandbox(sb, base_branch=base)
+        from .repo_config import before_run
+
+        # Attempts skip setup as they share /workspace's dependencies, so the group sets up for them.
+        await before_run(m, sb, group)
+        group = self.db.get_run(group.id) or group
         await m._ledger(sb, group)
         attempts = self.of(group)
         for a in attempts:
             self.db.update_run(a, base_branch=base, start_sha=group.start_sha, start_mode=group.start_mode,
-                               built_on=built_on)
+                               built_on=built_on, verify_cmd=group.verify_cmd, quality=group.quality)
         if group.id in m._cancel_reason:
             raise asyncio.CancelledError
         for a in attempts:
@@ -543,6 +548,7 @@ class Attempts:
             for a in attempts:
                 if a.id != chosen.id:
                     self.db.update_run(a, review="discarded")
+            self.m.evidence.move(chosen.id, group.id)
             await self._remove_worktrees(group, attempts)
             if summary := self.m._last_result(chosen.id):
                 self.m.emit(group, {"type": "log", "kind": "result", "text": summary})

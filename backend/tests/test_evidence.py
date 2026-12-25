@@ -471,6 +471,7 @@ def test_gate_is_off_by_default_and_installed_when_on(gated, runs, svc):
     assert gate_applies(run)
     plain = dataclasses.replace(run, quality=None)
     assert not gate_applies(plain) and not gate_applies(dataclasses.replace(run, role="builder"))
+    assert not gate_applies(dataclasses.replace(run, role="attempt"))  # attempts may not start the preview
     sb = svc.get(run.sandbox_id)
     assert "Stop" in runs._spec(run, sb).hooks and "Stop" not in runs._spec(plain, sb).hooks
 

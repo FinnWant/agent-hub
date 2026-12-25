@@ -44,6 +44,8 @@ def _out(runs, group, attempts) -> dict:
 @router.post("/api/sandboxes/{sandbox_id}/attempts", status_code=201)
 async def start_attempts(sandbox_id: str, body: StartAttempts, _: Admin, request: Request, runs: Runs) -> dict:
     """Start `count` attempts at one prompt, each its own agent and branch, as one group run."""
+    if body.playbook_id:
+        runs.playbooks.get(body.playbook_id)
     group = await asyncio.to_thread(
         runs.attempts.create, sandbox_id=sandbox_id, prompt=body.prompt.strip(), runner=body.runner,
         count=body.count, models=body.models, model=body.model, effort=body.effort,
