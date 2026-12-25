@@ -75,12 +75,12 @@ export function RunTitle({ run, active, onUpdated }: { run: Run; active: boolean
 
 const GROUP_INFO: Record<TidyGroup, { title: string; detail: string; risky?: boolean; defaultOn: boolean }> = {
   merged: { title: "Merged branches", defaultOn: true,
-    detail: "Branches whose work is already in the base branch, and their checkpoints. Nothing is lost." },
+    detail: "Branches whose work is already in the base branch (or merged through their pull request), and their checkpoints. Nothing is lost." },
   leftovers: { title: "Leftovers", defaultOn: true,
     detail: "Builder worktrees and scratch directories of runs that have ended." },
   old: { title: "Old runs", defaultOn: false,
     detail: "Archive finished runs from more than a month ago. They're hidden from the list, not deleted." },
-  archived: { title: "Branches of archived runs", defaultOn: false, risky: true,
+  archived: { title: "Branches of archived or discarded runs", defaultOn: false, risky: true,
     detail: "Not merged: their changes are gone after this, unless they were pushed or a pull request has them." },
 };
 const ORDER: TidyGroup[] = ["merged", "leftovers", "old", "archived"];

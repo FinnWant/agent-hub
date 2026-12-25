@@ -33,12 +33,14 @@ API = "https://api.github.com"
 TIMEOUT = 30
 REFRESH_BEFORE = 600  # seconds: a cached token this close to expiry is replaced
 
-Access = Literal["read", "write", "pr"]
+Access = Literal["read", "write", "pr", "merge"]
 # The only permissions a token is ever asked for; the app should be given exactly these.
 PERMISSIONS: dict[str, dict[str, str]] = {
     "read": {"contents": "read"},
     "write": {"contents": "write"},
     "pr": {"pull_requests": "write"},
+    # Merging a pull request writes to its base branch, so GitHub wants both.
+    "merge": {"contents": "write", "pull_requests": "write"},
 }
 SLUG_RE = re.compile(r"/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
 

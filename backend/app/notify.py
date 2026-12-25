@@ -6,7 +6,8 @@
   Kiln isn't open. Needs HTTPS (PUBLIC_URL). Payloads are encrypted end to end by the
   Web Push protocol; the VAPID signing key is generated on first use and kept in the data dir.
 
-Events: run finished, run failed/timed out, sandbox stopped unexpectedly or errored.
+Events: run finished (ready for review, when it left work to look at), run failed/timed out,
+sandbox stopped unexpectedly or errored.
 """
 
 from __future__ import annotations
@@ -73,7 +74,8 @@ def run_message(run: Run, sb_name: str) -> dict[str, Any] | None:
         if run.verify == "failed":
             return {"kind": "run.failed", "title": f"{sb_name}: run finished, checks fail",
                     "body": f"{prompt} · {extra}, not pushed"}
-        title = f"{sb_name}: run finished" + (", checks pass" if run.verify == "passed" else "")
+        title = f"{sb_name}: " + ("ready for review" if run.review == "ready" else "run finished") \
+            + (", checks pass" if run.verify == "passed" else "")
         return {"kind": "run.finished", "title": title, "body": f"{prompt} · {extra}"}
     if run.state in ("failed", "timed_out"):
         what = "timed out" if run.state == "timed_out" else "failed"

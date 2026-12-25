@@ -193,6 +193,8 @@ class Settings:
     # GITHUB_APP_KEY is the app's private key, base64 of the .pem, on one line.
     github_app_id: str = os.getenv("GITHUB_APP_ID", "")
     github_app_key: str = os.getenv("GITHUB_APP_KEY", "")
+    # How Merge merges a run's pull request on GitHub: squash, merge or rebase.
+    merge_method: str = os.getenv("MERGE_METHOD", "squash")
 
     # Built web UI (frontend/dist); served at / when present.
     frontend_dir: Path = Path(os.getenv("FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend" / "dist")))

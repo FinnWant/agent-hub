@@ -1,7 +1,8 @@
-"""Opening a pull request for a run's branch, with the GitHub credential held on the server.
+"""Pull requests for a run's branch, with the GitHub credential held on the server: open (or
+find), read, merge and close one.
 
-Only the REST call to create (or find) the pull request lives here; the branch itself is pushed by
-workspace.push, which never touches anything but `agent/<run-id>`.
+Only REST calls live here; the branch itself is pushed by workspace.push, which never touches
+anything but `agent/<run-id>`. Merging goes through GitHub, so its branch protection decides.
 """
 
 from __future__ import annotations
@@ -116,3 +117,55 @@ def open_pull_request(repo_url: str, run: Run, draft: bool = False) -> str:
     if not url or not str(url).startswith("https://github.com/"):
         raise GitHubError("GitHub didn't return the pull request's address")
     return str(url)
+
+
+PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]{1,9})/?")
+MERGE_METHODS = ("squash", "merge", "rebase")
+
+
+def pr_number(repo_url: str, pr_url: str) -> int:
+    """The number of a pull request of the repository at `repo_url`, from its address."""
+    owner, repo = repo_slug(repo_url)
+    m = PR_URL_RE.fullmatch(pr_url or "")
+    if not m or (m.group(1).lower(), m.group(2).lower()) != (owner.lower(), repo.lower()):
+        raise GitHubError("The run's pull request isn't in this sandbox's repository")
+    return int(m.group(3))
+
+
+def _pulls(repo_url: str, number: int, access: github_auth.Access) -> tuple[str, str]:
+    owner, repo = repo_slug(repo_url)
+    try:
+        token = github_auth.token_for(repo_url, access)
+    except github_auth.GitHubAuthError as e:
+        raise GitHubError(str(e)) from e
+    return f"/repos/{quote(owner)}/{quote(repo)}/pulls/{int(number)}", token or ""
+
+
+def get_pull_request(repo_url: str, number: int) -> dict[str, Any]:
+    path, token = _pulls(repo_url, number, "merge")
+    pr = request("GET", path, token=token)
+    if not isinstance(pr, dict):
+        raise GitHubError("GitHub didn't return the pull request")
+    return pr
+
+
+def merge_pull_request(repo_url: str, number: int, method: str, sha: str | None) -> dict[str, Any]:
+    """Merge it with `method`. `sha`: the head commit that was checked, so a push in between makes
+    GitHub refuse instead of merging something nobody looked at."""
+    if method not in MERGE_METHODS:
+        raise GitHubError(f"Unknown merge method {method!r}")
+    path, token = _pulls(repo_url, number, "merge")
+    body: dict[str, Any] = {"merge_method": method}
+    if sha:
+        body["sha"] = sha
+    out = request("PUT", f"{path}/merge", body, token=token)
+    if not isinstance(out, dict) or not out.get("merged"):
+        msg = out.get("message") if isinstance(out, dict) else None
+        raise GitHubError(f"GitHub didn't merge it{': ' + str(msg) if msg else ''}")
+    return out
+
+
+def close_pull_request(repo_url: str, number: int) -> dict[str, Any]:
+    path, token = _pulls(repo_url, number, "pr")
+    out = request("PATCH", path, {"state": "closed"}, token=token)
+    return out if isinstance(out, dict) else {}
