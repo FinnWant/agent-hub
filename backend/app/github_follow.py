@@ -366,7 +366,9 @@ class Follower:
             raise github.GitHubError("GitHub didn't say which commit the pull request is at")
         checks, check_runs, statuses = self._checks(api, sha)
         latest = self.at_head(run, sha) if head.get("ref") == run.branch else None
-        self.save(run.id, head_sha=sha, checks=checks, outside=int(latest is None), error=None)
+        busy = self.busy(run)
+        # While a fix finishes, its pushed commit is the head before the run is recorded as done.
+        self.save(run.id, head_sha=sha, checks=checks, outside=int(latest is None and not busy), error=None)
         if not sb.follow_prs or latest is None:
             return  # commits from elsewhere: a fix continuing Kiln's branch couldn't be pushed
         row = self.row(run.id)
@@ -376,7 +378,7 @@ class Follower:
         if not need_ci and not reviews:
             self.save(run.id, reviews_at=updated)
             return
-        if self.busy(run):
+        if busy:
             return  # the fix that's queued or going comes first; these wait for the next look
         keys = ([("checks", sha)] if need_ci else []) + [("review", str(r["id"])) for r in reviews]
         limit = config.settings.pr_max_fixes
