@@ -192,6 +192,9 @@ class RunManager:
         from .housekeeping import Housekeeping
 
         self.housekeeping = Housekeeping(self)
+        from .evidence import Evidence
+
+        self.evidence = Evidence(self)
         self.lanes = Lanes(self)
         self.orchestrator = Orchestrator(self)
         from .attempts import Attempts

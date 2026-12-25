@@ -1,4 +1,4 @@
-# Agent Hub sandbox: static sites (HTML/CSS/JS). Small; busybox provides `httpd` for previews.
+# Agent Hub sandbox: static sites (HTML/CSS/JS). busybox provides `httpd` for previews.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 RUN apt-get update \
@@ -23,6 +23,18 @@ ENV DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_TELEMETRY=1 \
     DISABLE_ERROR_REPORTING=1
+
+# A browser for kiln-shot, the command agents use to take screenshots of their app (Kiln copies the
+# command in with each run). Debian's own Chromium: apt verifies every package against the archive's
+# signing keys, and each rebuild picks up Debian's browser security fixes, which pinning one
+# version would lose (old versions leave the mirror). Fonts so pages render real text.
+# Chromium's own sandbox can't work in here: the sandbox user is not root, has no capabilities and
+# can't create user namespaces. kiln-shot therefore starts it with --no-sandbox; the container,
+# with its own user, network and limits, is the isolation boundary.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      chromium fonts-liberation fonts-dejavu-core python3 \
+ && rm -rf /var/lib/apt/lists/*
 
 USER agent
 WORKDIR /workspace

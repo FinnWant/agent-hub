@@ -236,6 +236,7 @@ class Housekeeping:
                         if run:
                             self.db.update_run(run, tidied_at=now)
                             self.db.delete_checkpoints(run.id)
+                            self.m.evidence.delete_for_run(run.id)
                         done[g] += 1
             if "leftovers" in groups:
                 done["leftovers"] = len(leftovers) if "DONE" in r.output else 0

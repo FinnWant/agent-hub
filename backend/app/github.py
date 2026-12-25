@@ -87,6 +87,9 @@ def pr_body(run: Run) -> str:
         facts.append(f"{stats['files']} files changed, +{stats.get('insertions', 0)} −{stats.get('deletions', 0)}")
     if run.cost_est:
         facts.append(f"Estimated cost ${run.cost_est:.2f}")
+    if shots := stats.get("screenshots"):
+        facts.append(f"{shots} screenshot{'s' if shots != 1 else ''} of the running app, in Kiln (run `{run.id}`; "
+                     "they stay private there)")
     if facts:
         out += ["**Measured by Kiln**", "", *[f"- {f}" for f in facts], ""]
     out += ["---", f"Opened from Kiln run `{run.id}`, branch `{run.branch}`."]

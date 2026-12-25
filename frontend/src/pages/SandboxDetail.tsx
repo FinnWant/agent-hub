@@ -13,6 +13,7 @@ import Changes from "../components/Changes";
 import Preview from "../components/Preview";
 import RepoConfigCards from "../components/RepoConfig";
 import { PullRequestSettings } from "../components/PullRequestSettings";
+import { EvidenceSetting } from "../components/EvidenceSetting";
 
 type Tab = "runs" | "changes" | "files" | "terminal" | "preview" | "settings";
 const TABS: { id: Tab; label: string }[] = [
@@ -205,6 +206,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
       <RepoConfigCards sb={sb} onChanged={onChanged} />
       <ChecksSetting sb={sb} onChanged={onChanged} />
       <QualitySetting sb={sb} onChanged={onChanged} />
+      <EvidenceSetting sb={sb} onChanged={onChanged} />
       <FindingsCard sb={sb} />
       <OwnerSettings sb={sb} onChanged={onChanged} />
       <dl className="card kv">

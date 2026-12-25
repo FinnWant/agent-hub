@@ -19,6 +19,7 @@ import { AttemptOf, AttemptsPanel } from "./AttemptsPanel";
 import { attemptsApi } from "../lib/attempts";
 import { PlaybookPicker, RunOrigin } from "./PlaybookPicker";
 import { IssueRef, PullRequestStatus } from "./PullRequestStatus";
+import { EvidenceStrip } from "./EvidenceStrip";
 
 const ACTIVE: RunState[] = ["queued", "running"];
 const SUBMIT_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘↵" : "Ctrl ↵";
@@ -701,6 +702,7 @@ function RunView({ initial, onChange, onContinue, onRerun, onOpen, canPr, system
         {!active && run.report && !(run.role === "attempts" && !run.commit_sha) && (
           <ReportCard run={run} onChange={(r) => { setRun(r); onChange(r); }} onContinue={onContinue} />
         )}
+        {!active && <EvidenceStrip runId={run.id} events={events} />}
         <TeamStrip events={events} active={active} />
         {run.role === "lead" && <MissionPanel run={run} active={active} events={events} onOpen={onOpen} />}
         {run.role === "attempts" && (

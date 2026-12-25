@@ -348,6 +348,7 @@ class QualitySettings(BaseModel):
     coverage_cmd: str | None = Field(default=None, max_length=1000)
     coverage_file: str | None = Field(default=None, pattern=r"^$|^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$")
     coverage_floor: int | None = Field(default=None, ge=0, le=100)
+    screenshots: bool | None = None  # ask for screenshots when a change touches the UI
 
 
 class SandboxSettings(BaseModel):
@@ -455,6 +456,7 @@ async def destroy_sandbox(sandbox_id: str, _: Admin, request: Request, svc: Svc,
     sb = svc.get(sandbox_id)
     await asyncio.to_thread(svc.destroy, sandbox_id, ip)
     svc.db.clear_queue(sandbox_id)
+    await asyncio.to_thread(runs.evidence.delete_for_sandbox, sandbox_id)
     if forget := getattr(runs.workspace, "forget", None):
         await asyncio.to_thread(forget, sb)
     return Response(status_code=204)

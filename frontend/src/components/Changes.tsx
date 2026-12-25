@@ -11,6 +11,7 @@ import { RunBadge } from "./Runs";
 import { ReviewBar } from "./ReviewBar";
 import { CommentForm, CommentThread, LooseComments, NotePanel, useReview } from "./ReviewComments";
 import { useToast } from "./ui";
+import { EvidenceStrip } from "./EvidenceStrip";
 
 type View = "unified" | "split";
 
@@ -153,6 +154,7 @@ export default function Changes({ sb }: { sb: Sandbox }) {
           {totals && <span><span className="add">+{totals.a}</span> <span className="del">−{totals.r}</span></span>}
         </div>
       )}
+      {runId && <EvidenceStrip runId={runId} />}
       {error && <div className="banner banner-danger"><div>{error}</div></div>}
       {!diff && !error && <div className="card list" aria-busy="true"><div className="skeleton" /><div className="skeleton" /></div>}
       {diff?.too_large && (
