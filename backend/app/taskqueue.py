@@ -47,10 +47,11 @@ class TaskQueue:
             continue_previous: bool, ip: str, attachments: list[str] | None = None, model: str | None = None,
             effort: str | None = None, mode: str | None = None, source: str | None = None,
             continue_from: str | None = None, push_to: str | None = None,
-            attempts: int | None = None) -> dict[str, Any]:
+            attempts: int | None = None, models: list[str | None] | None = None) -> dict[str, Any]:
         """Queue a task. Besides the owner's own: schedules, issues and pull request fixes queue
-        theirs with a `source`; `continue_from` continues that run, `push_to` see RunManager.create."""
-        self.m.sandboxes.get(sandbox_id)
+        theirs with a `source`; `continue_from` continues that run, `push_to` see RunManager.create.
+        `attempts` > 1 starts that many attempts (attempts.py), with `models`, one each, if given."""
+        sb = self.m.sandboxes.get(sandbox_id)
         if runner not in self.m.runners:
             raise SandboxError(f"Unknown runner {runner!r}")
         try:
@@ -59,6 +60,11 @@ class TaskQueue:
             raise InvalidTransition(str(e)) from e
         if mode not in (None, "single", "mission"):
             raise InvalidTransition("Unknown mode")
+        if attempts is not None and attempts > 1:
+            models = self.m.attempts.check(sb, attempts, models, mission=mode == "mission",
+                                           continuing=continue_previous or continue_from is not None)
+        elif models:
+            raise InvalidTransition("Models per attempt need more than one attempt")
         if len(self.db.queued_tasks(sandbox_id)) >= MAX_QUEUED:
             raise InvalidTransition(f"The queue holds at most {MAX_QUEUED} tasks")
         tid = secrets.token_hex(6)
@@ -69,6 +75,8 @@ class TaskQueue:
                                     "continue_previous": int(continue_previous), "model": model, "effort": effort,
                                     "mode": None if mode == "single" else mode, "source": source,
                                     "continue_from": continue_from, "push_to": push_to, "attempts": attempts})
+        if attempts is not None and attempts > 1 and models and any(models):
+            self.m.attempts.remember_models(tid, models)
         self.db.audit(ip, "queue.add", sandbox_id, detail={"task": tid, "prompt": prompt[:200]})
         return self.view(sandbox_id)
 
@@ -76,6 +84,7 @@ class TaskQueue:
         if not self.db.delete_queued_task(task_id, sandbox_id):
             raise NotFound("No such task in this sandbox's queue")
         self.m.uploads.release_task(task_id)
+        self.m.attempts.forget_task(task_id)
         self.db.audit(ip, "queue.remove", sandbox_id, detail={"task": task_id})
         return self.view(sandbox_id)
 
@@ -149,6 +158,8 @@ class TaskQueue:
                 if parent is None:
                     self._pause(sandbox_id, "Paused: the next task continues the previous run, but there is none")
                     return None
+            if (task.get("attempts") or 1) > 1:
+                return self._take_attempts(sandbox_id, task, parent)
             try:
                 run = self.m.create(sandbox_id=sandbox_id, prompt=task["prompt"], runner=task["runner"],
                                     timeout=task["timeout"], max_turns=task["max_turns"], ip="queue",
@@ -163,6 +174,24 @@ class TaskQueue:
             self.db.delete_queued_task(task["id"])
             self.m._sys(run, "Started from the queue")
             return run
+
+    def _take_attempts(self, sandbox_id: str, task: dict[str, Any], parent: Run | None) -> Run | None:
+        """The next task asks for attempts: start them as a group (with the queue's lock held)."""
+        try:
+            run = self.m.attempts.create(
+                sandbox_id=sandbox_id, prompt=task["prompt"], runner=task["runner"], count=task["attempts"],
+                models=self.m.attempts.task_models(task["id"]), timeout=task["timeout"], max_turns=task["max_turns"],
+                ip="queue", model=task.get("model"), effort=task.get("effort"), from_task=task["id"],
+                source=task.get("source") or "queue", mission=task.get("mode") == "mission",
+                continuing=parent is not None)
+        except SandboxError as e:
+            reasons = getattr(e, "reasons", None)
+            self._pause(sandbox_id, f"Paused: couldn't start the next task: {' '.join(reasons) if reasons else e}")
+            return None
+        self.db.delete_queued_task(task["id"])
+        self.m.attempts.forget_task(task["id"])
+        self.m._sys(run, "Started from the queue")
+        return run
 
     async def kick_all(self) -> None:
         """At startup: start queued work in sandboxes that have no run going."""

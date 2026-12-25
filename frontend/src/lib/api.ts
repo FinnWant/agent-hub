@@ -157,8 +157,9 @@ export interface Run {
   roles_version: string | null;
   mission_id: string | null;
   agent_id: string | null;
-  /** In a mission (a lead with builders): its role, and a builder's lead, task and worktree. */
-  role: "lead" | "builder" | null;
+  /** In a mission (a lead with builders): its role, and a builder's lead, task and worktree.
+   *  Attempts: "attempts" is the group's run, "attempt" one of its agents (lead_run_id: the group). */
+  role: "lead" | "builder" | "attempts" | "attempt" | null;
   lead_run_id: string | null;
   task_id: string | null;
   workdir: string | null;
@@ -215,6 +216,10 @@ export interface QueuedTask {
   /** Continue the run before it instead of starting fresh from the base branch. */
   continue_previous: boolean;
   attachments?: Attachment[];
+  model?: string | null;
+  effort?: Effort | null;
+  /** More than 1: starts as that many attempts. */
+  attempts?: number | null;
   position: number;
   created_at: number;
 }

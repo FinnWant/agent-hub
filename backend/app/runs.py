@@ -40,6 +40,8 @@ from .workspace import BRANCH_RE, Workspace, WorkspaceError
 log = logging.getLogger(__name__)
 
 FINAL_STATES = ("succeeded", "failed", "cancelled", "timed_out")
+# Agents that work for another run in a worktree: a mission's builders and a group's attempts.
+SUB_ROLES = ("builder", "attempt")
 
 
 @dataclass
@@ -127,7 +129,7 @@ def outcome(run: Run) -> str:
 def needs_review(run: Run, state: str, commit: str | None) -> bool:
     """A finished run whose work waits for the owner: it succeeded and left commits on its branch.
     A builder's work goes to its lead, and an attempt's is chosen among its group's."""
-    return state == "succeeded" and bool(commit) and run.role not in ("builder", "attempt")
+    return state == "succeeded" and bool(commit) and run.role not in SUB_ROLES
 
 
 def default_hooks() -> list[HookHandler]:
@@ -192,6 +194,9 @@ class RunManager:
         self.housekeeping = Housekeeping(self)
         self.lanes = Lanes(self)
         self.orchestrator = Orchestrator(self)
+        from .attempts import Attempts
+
+        self.attempts = Attempts(self)
 
     def get(self, run_id: str) -> Run:
         run = self.db.get_run(run_id)
@@ -357,7 +362,7 @@ class RunManager:
         return run
 
     def launch(self, run: Run) -> asyncio.Task:
-        task = asyncio.create_task(self._execute(run))
+        task = asyncio.create_task(self.attempts.execute(run) if run.role == "attempts" else self._execute(run))
         self._tasks[run.id] = task
         task.add_done_callback(lambda _: self._tasks.pop(run.id, None))
         return task
@@ -425,6 +430,8 @@ class RunManager:
         self.db.audit(ip, "run.cancel", run.sandbox_id, detail={"run": run_id, "reason": reason})
         if proc := self._procs.get(run_id):
             await proc.cancel()
+        if run.role == "attempts":
+            await self.attempts.cancel_group(run, ip)
         return self.get(run_id)
 
     async def cancel_for_sandbox(self, sandbox_id: str, ip: str, wait: float = 30) -> None:
@@ -449,6 +456,9 @@ class RunManager:
         for run in self.db.list_runs(states=ACTIVE_RUN_STATES, limit=1000, builders=True):
             sb = self.db.get_sandbox(run.sandbox_id)
             alive = bool(sb and sb.container_id and sb.state == "running")
+            if alive and run.role == "attempts" and run.state == "running" and run.base_branch:
+                resumable.append((run, {}))  # it waits for its attempts, which are resumed or failed here
+                continue
             if alive and (state := self._resumable(run, sb)) is not None:
                 resumable.append((run, state))
                 continue
@@ -476,7 +486,8 @@ class RunManager:
         return state if isinstance(state, dict) and status in ("ALIVE", "DONE") else None
 
     def resume(self, run: Run, state: dict[str, Any]) -> asyncio.Task:
-        task = asyncio.create_task(self._execute(run, resume=state))
+        task = asyncio.create_task(self.attempts.execute(run, resumed=True) if run.role == "attempts"
+                                   else self._execute(run, resume=state))
         self._tasks[run.id] = task
         task.add_done_callback(lambda _: self._tasks.pop(run.id, None))
         return task
@@ -519,7 +530,7 @@ class RunManager:
     async def _attach(self, run: Run, spec: RunSpec) -> None:
         """Copy the files sent with the prompt into the sandbox (root-owned, read-only) and tell the
         agent where they are."""
-        rows = self.db.run_uploads(run.id)
+        rows = self.db.run_uploads(run.group_id if run.role == "attempt" and run.group_id else run.id)
         if not rows:
             return
         from .uploads import prompt_note
@@ -534,7 +545,7 @@ class RunManager:
                        + ", ".join(r["name"] for r in rows))
 
     async def _ledger(self, sb, run: Run) -> None:
-        if run.runner == "claude-code" and run.role != "builder":  # a builder's notes are its report
+        if run.runner == "claude-code" and run.role not in SUB_ROLES:  # its lead or group keeps the ledger
             from .ledger import refresh_quietly
 
             await refresh_quietly(self, self.sandboxes.get(sb.id), run)
@@ -820,13 +831,16 @@ class RunManager:
                         raise WorkspaceError("The builder's lead run is gone")
                     base = await asyncio.to_thread(self.workspace.prepare_worktree, sb, lead, run,
                                                    lambda t: self._sys(run, t))
+                elif run.role == "attempt":
+                    base = await asyncio.to_thread(self.attempts.prepare, sb, run, lambda t: self._sys(run, t))
+                    spec.prompt = self.attempts.brief(run, spec.prompt)
                 else:
                     base = await asyncio.to_thread(self.workspace.prepare, sb, run, lambda t: self._sys(run, t),
                                                    parent.branch if parent else None, on.branch if on else None)
                 self.db.update_run(run, base_branch=base, start_mode=run.start_mode, start_sha=run.start_sha,
                                    prev_head=run.prev_head,
                                    built_on=run.built_on if run.start_mode == "on" else None)
-                if not sb.base_branch and run.role != "builder":
+                if not sb.base_branch and run.role not in SUB_ROLES:
                     self.db.update_sandbox(sb, base_branch=base)
                 if run.role not in ("builder", "attempt"):  # they work in the main run's /workspace, set up already
                     from .repo_config import before_run
@@ -867,7 +881,7 @@ class RunManager:
                 await proc.cancel()
             meter = asyncio.create_task(self._meter_loop(run, proc))
             poke = asyncio.Event()
-            if run.role != "builder":  # checkpoints snapshot /workspace, not a worktree
+            if run.role not in SUB_ROLES:  # checkpoints snapshot /workspace, not a worktree
                 checkpoints = asyncio.create_task(self._checkpoint_loop(run, sb, poke))
             watches: dict[str | None, LoopWatch] = {}  # one loop breaker per agent: the lead and each helper
             try:
@@ -961,12 +975,12 @@ class RunManager:
                 commit = fin.commit_sha if fin.changed else None
                 if not fin.changed:
                     self._sys(run, "No changes were made")
-                    if hasattr(self.workspace, "restore") and run.role != "builder":
+                    if hasattr(self.workspace, "restore") and run.role not in SUB_ROLES:
                         await asyncio.to_thread(self.workspace.restore, sb, run, lambda t: self._sys(run, t))
                 elif state == "succeeded" and run.verify == "failed":
                     if sb.allow_push:
                         self._sys(run, "Not pushed: the checks fail")
-                elif state == "succeeded" and run.role != "builder":  # the lead merges a builder's work
+                elif state == "succeeded" and run.role not in SUB_ROLES:  # their lead or group's branch is pushed
                     pushed = await asyncio.to_thread(self.workspace.push, sb, run, lambda t: self._sys(run, t))
             except (WorkspaceError, SandboxError) as e:
                 self._sys(run, f"Couldn't save the agent's work: {e}")
@@ -992,7 +1006,7 @@ class RunManager:
         self.db.update_run(run, state=state)
         self.emit(run, {"type": "done", "state": state, "error": error, "commit": commit,
                         "branch": run.branch, "pushed": pushed})
-        if self.on_finished and run.role != "builder":
+        if self.on_finished and run.role not in SUB_ROLES:
             try:
                 self.on_finished(run, sb.name)
             except Exception:  # noqa: BLE001
@@ -1001,7 +1015,7 @@ class RunManager:
             from .usage import RunUsage
 
             fresh = self.db.get_run(run.id) or run
-            if run.role != "builder":
+            if run.role not in SUB_ROLES:
                 await self.lanes.run_ended(fresh)
             self.missions.finish_run(fresh, RunUsage.load(fresh.usage).model or None)
             if run.role == "builder":
@@ -1023,7 +1037,12 @@ class RunManager:
                     await res
             except Exception:  # noqa: BLE001  (the run itself is done and recorded)
                 log.exception("a finish listener failed for run %s", run.id)
-        if run.role == "builder":
+        if run.role == "attempt":
+            try:
+                await self.attempts.attempt_finished(self.db.get_run(run.id) or run)
+            except Exception:  # noqa: BLE001  (the run itself is done and recorded)
+                log.exception("telling attempt %s's group that it ended failed", run.id)
+        if run.role in SUB_ROLES:
             return
         try:
             await self.queue.after_run(run)

@@ -626,6 +626,10 @@ class ClaudeCodeRunner(ExecRunner):
             model, effort = spec.model or s.team_lead_model, spec.effort or s.team_lead_effort
         else:
             model, effort = spec.model or s.agent_model, spec.effort
+        if spec.role == "attempt":
+            from .attempts import attempt_prompt
+
+            prompt += attempt_prompt(spec)
         if model:
             argv += ["--model", model]
         if effort:
@@ -797,18 +801,29 @@ class DemoProcess:
                     {"type": "log", "kind": "text", "text": f"(demo) Noted: {text[:200]}"}]
         return evs
 
+    def _fails(self) -> bool:
+        """The prompt's last line (after any [Kiln] note) is "fail", or "fail 2" for attempt 2 alone."""
+        last = (self.spec.prompt.strip().splitlines() or [""])[-1].strip()
+        n = re.search(r"\[Kiln\] You are attempt (\d+) of", self.spec.prompt)
+        return last == "fail" or bool(n and last == f"fail {n.group(1)}")
+
     async def events(self) -> AsyncIterator[dict[str, Any]]:
-        if (self.spec.prompt.strip().splitlines() or [""])[-1] == "fail":  # after any [Kiln] note
+        if self._fails():
             self._done = True
             yield {"type": "log", "kind": "error", "text": "Simulated failure"}
             self.outcome = Outcome(exit_code=1, is_error=True, error="Simulated failure")
             return
         script = DEMO_SCRIPT
+        scale, cost = self.scale, 0.0123
+        if self.spec.role == "attempt":  # attempts take their own time and cost, so they can be compared
+            n = int(self.spec.run_id[:4], 16) if re.fullmatch(r"[0-9a-f]{4}.*", self.spec.run_id) else 0
+            scale *= 1 + (n % 7) / 4
+            cost = {"opus": 0.41, "sonnet": 0.17, "haiku": 0.04, "fable": 0.62}.get(self.spec.model, 0.21) * (1 + n % 5 / 10)
         if self.spec.team:
             script = DEMO_SCRIPT[:2] + DEMO_TEAM_START + DEMO_SCRIPT[2:-1] + DEMO_TEAM_END + DEMO_SCRIPT[-1:]
         for delay, ev in script:
             try:
-                await asyncio.wait_for(self._cancel.wait(), timeout=delay * self.scale)
+                await asyncio.wait_for(self._cancel.wait(), timeout=delay * scale)
                 return
             except TimeoutError:
                 for reply in self._replies():
@@ -817,8 +832,9 @@ class DemoProcess:
         self._done = True
         for reply in self._replies():
             yield reply
-        self.outcome = Outcome(exit_code=0, is_error=False, cost_usd=0.0123, num_turns=4)
-        yield {"type": "cost", "cost_usd": 0.0123, "turns": 4, "duration_ms": 6400}
+        cost = round(cost, 4)
+        self.outcome = Outcome(exit_code=0, is_error=False, cost_usd=cost, num_turns=4)
+        yield {"type": "cost", "cost_usd": cost, "turns": 4, "duration_ms": 6400}
 
     async def cancel(self) -> None:
         self._cancel.set()

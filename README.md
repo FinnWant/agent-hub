@@ -466,6 +466,39 @@ blue; a scout appears when it's sent and fades once it reports back. Each card s
 what that agent is doing. Click a builder to open its run. It's drawn from the same live event
 streams as the log, so it needs nothing new from the server.
 
+### Model, effort and attempts
+
+**Options** in the run composer chooses the model (Default, Opus, Sonnet, Haiku or Fable) and the
+effort for the run, or for a task you add to the queue. Kiln remembers your last choice for each
+sandbox in this browser. The run page and the run list show them as small chips; when you didn't
+choose a model, the chip shows the one the run used, in a dashed outline.
+
+**Attempts** gives one prompt to several agents at once (up to `ATTEMPTS_MAX`, 4 by default), and you
+keep the best result. You can give each attempt its own model to compare them. The API is
+`POST /api/sandboxes/{id}/attempts` with `prompt`, `count` and optionally `models` (one per
+attempt), `model`, `effort`, limits, `attachments` and `fresh` or `build_on`; a queued task takes
+`attempts` and `models` too.
+
+- The attempts are one run in the list (its role is `attempts`), on branch `agent/<run>`. It holds
+  the sandbox's run slot while they work. Each attempt is a run of its own, in
+  `/workspace/.kiln/wt/<run>` on `agent/<run>`, started from the same point a single run would
+  start from (the latest work or the base branch). Each works like a single agent, with its own
+  checks and report, and doesn't wait for the others.
+- Each attempt gets `ATTEMPT_MEMORY` (512 MB) of the sandbox's memory, so a 1 GB sandbox runs 2 at
+  most. Missions and attempts don't combine, and attempts can't continue an earlier run.
+- When all of them have finished, the run succeeds if any attempt succeeded with changes, and waits
+  for your pick. Its page shows the attempts side by side: model, effort, time, cost, checks,
+  changes and summary, with **View changes** (its diff on the Changes tab) and **Pick this one**.
+  Picking points the run's branch at that attempt's commit and copies its report; the others are
+  discarded and every attempt's worktree is removed. From then on it's a run like any other: you
+  can review it, continue it, push it or open a pull request. **Discard all** keeps none.
+- Cancelling the run, or stopping the sandbox, cancels every attempt. One attempt failing or
+  timing out leaves the others working. After a Kiln restart, attempts still running are followed
+  again, like a mission's builders. A queue waits while attempts wait for your pick, and goes on
+  once you pick or discard.
+- `GET /api/runs/{id}/attempts` returns a group and its attempts;
+  `POST /api/runs/{id}/attempts/{attempt}/pick` and `POST /api/runs/{id}/attempts/discard` decide.
+
 ### Evals
 
 `evals/` holds real tasks scored by hidden acceptance tests, so every change to how agents work

@@ -6,6 +6,7 @@ import { api, ApiError, type Run, type RunDiff, type Sandbox } from "../lib/api"
 import { ago } from "../lib/format";
 import { navigate, useQuery, withQuery } from "../lib/router";
 import { REVIEW_LABEL, lineLabel, reviewApi, reviewable, type ReviewComment, type Side } from "../lib/review";
+import { attemptsApi, modelLabel } from "../lib/attempts";
 import { RunBadge } from "./Runs";
 import { ReviewBar } from "./ReviewBar";
 import { CommentForm, CommentThread, LooseComments, NotePanel, useReview } from "./ReviewComments";
@@ -46,8 +47,11 @@ export default function Changes({ sb }: { sb: Sandbox }) {
   const [sel, setSel] = useState<Selection | null>(null);
   const [sending, setSending] = useState(false);
 
-  const loadRuns = useCallback(() => api.runs(sb.id).then((rs) => {
-    setRuns(rs.filter((r) => r.commit_sha && r.role !== "builder"));
+  const loadRuns = useCallback(() => api.runs(sb.id).then(async (rs) => {
+    // Attempts aren't in the run list: each follows its group.
+    const attempts = await Promise.all(rs.map((r) => (r.role === "attempts"
+      ? attemptsApi.get(r.id).then((g) => g.attempts, () => [] as Run[]) : Promise.resolve([] as Run[]))));
+    setRuns(rs.flatMap((r, i) => [r, ...attempts[i]]).filter((r) => r.commit_sha && r.role !== "builder"));
   }).catch((e) => setError((e as Error).message)), [sb.id]);
   useEffect(() => { loadRuns(); }, [loadRuns]);
   useEffect(() => {
@@ -121,6 +125,7 @@ export default function Changes({ sb }: { sb: Sandbox }) {
         <select id="run-pick" className="input changes-select" value={runId ?? ""} onChange={(e) => pick(e.target.value)}>
           {runs?.map((r) => (
             <option key={r.id} value={r.id}>
+              {r.role === "attempt" && `↳ Attempt ${r.attempt}${r.model ? ` (${modelLabel(r.model)})` : ""} · `}
               {r.prompt.split("\n")[0].slice(0, 70)} · {ago(r.created_at)}{r.review ? ` · ${REVIEW_LABEL[r.review]}` : ""}
             </option>
           ))}
