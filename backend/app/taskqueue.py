@@ -153,6 +153,8 @@ class TaskQueue:
                 run = self.m.create(sandbox_id=sandbox_id, prompt=task["prompt"], runner=task["runner"],
                                     timeout=task["timeout"], max_turns=task["max_turns"], ip="queue",
                                     continue_from=parent.id if parent else None, from_task=task["id"],
+                                    # an issue's pull request carries only its own work
+                                    fresh=(task.get("source") or "").startswith("issue:"),
                                     mission=task.get("mode") == "mission" and parent is None,
                                     model=task.get("model"), effort=task.get("effort"),
                                     source=task.get("source") or "queue", push_to=task.get("push_to"))

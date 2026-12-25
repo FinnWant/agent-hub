@@ -343,7 +343,7 @@ class RunManager:
                       team=(bool(sb.team) or mission) and runner == "claude-code",
                       roles_version=TEAM_ROLES_VERSION if runner == "claude-code" else None,
                       role="lead" if mission else None, model=model, effort=effort, source=source,
-                      push_to=push_to)
+                      push_to=push_to, pr_url=parent.pr_url if push_to else None)
             self.db.insert_run(run)
             self.missions.start_for_run(run, self.db.get_run(continue_from) if continue_from else None)
         self.db.audit(ip, "run.start", sandbox_id, detail={"run": rid, "runner": runner, "prompt": prompt[:200],
@@ -954,10 +954,13 @@ class RunManager:
                     if hasattr(self.workspace, "restore") and run.role != "builder":
                         await asyncio.to_thread(self.workspace.restore, sb, run, lambda t: self._sys(run, t))
                 elif state == "succeeded" and run.verify == "failed":
-                    if sb.allow_push:
+                    if sb.allow_push or run.push_to:
                         self._sys(run, "Not pushed: the checks fail")
                 elif state == "succeeded" and run.role != "builder":  # the lead merges a builder's work
-                    pushed = await asyncio.to_thread(self.workspace.push, sb, run, lambda t: self._sys(run, t))
+                    # A pull request fix is pushed whatever the automatic-push setting: the owner
+                    # asked for the pull request to be followed.
+                    pushed = await asyncio.to_thread(self.workspace.push, sb, run, lambda t: self._sys(run, t),
+                                                     explicit=bool(run.push_to))
             except (WorkspaceError, SandboxError) as e:
                 self._sys(run, f"Couldn't save the agent's work: {e}")
                 if state == "succeeded":

@@ -108,14 +108,18 @@ sudo systemctl restart agent-hub
   `on: push` workflows in those repositories limited to protected branches). Turn on branch
   protection for `main` in those repositories as a second line of defence. Pushing is off per
   sandbox until you enable it in the sandbox's Settings tab. For the **Open PR** button, also
-  give it **Pull requests: read and write**.
+  give it **Pull requests: read and write**. To follow pull requests (below), add **Commit
+  statuses: read** and **Actions: read** (and **Checks: read**, if your token settings offer
+  it); to take issues, **Issues: read and write**. When GitHub refuses a call, the run panel
+  says which of these is missing.
 
 ### GitHub App (recommended)
 
 With a GitHub App, Kiln holds no long-lived GitHub token. For each clone, push or pull request
-it asks GitHub for a token that works for **that one repository**, with only the permission that
-step needs (read, write, or pull requests), and that **expires within an hour**. Agent pushes
-and pull requests show as the app's bot, so you can approve them under branch protection.
+(and each look at checks or issues) it asks GitHub for a token that works for **that one
+repository**, with only the permission that step needs, and that **expires within an hour**.
+Agent pushes and pull requests show as the app's bot, so you can approve them under branch
+protection.
 
 Put agent repositories in their own GitHub organization (a free one is fine) and install the
 app on **all repositories** of that organization: new repositories are then covered at once, with
@@ -125,9 +129,11 @@ nothing to add, and your other repositories stay out of reach.
    Settings → Developer settings → GitHub Apps → **New GitHub App**. (An app made under your
    personal settings with "Only on this account" can't be installed on an organization.) Any
    name (e.g. `kiln-agent`) and homepage URL; turn **Webhook** off.
-2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**
-   (Metadata: Read-only is added by GitHub). Leave everything else, Workflows and Administration
-   included, at No access. "Only on this account" for where it can be installed.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**;
+   to follow pull requests, **Checks**, **Commit statuses** and **Actions: Read-only**; to take
+   issues, **Issues: Read and write** (Metadata: Read-only is added by GitHub). Leave everything
+   else, Workflows and Administration included, at No access. Each token Kiln asks for carries
+   only the permission of its step. "Only on this account" for where it can be installed.
 3. Create it, note the **App ID**, and under Private keys click **Generate a private key**
    (a `.pem` file downloads).
 4. Install it (the app's page → Install App) on your agent organization, **All repositories**.
@@ -493,6 +499,28 @@ handy for browsing a repository's files before anything has run.
   click counts as consent, whatever the automatic-push setting) and opens a pull request into
   the run's base branch, described from its handoff report. One that's already open for the
   branch is reused.
+- **Following pull requests** (Settings → Follow pull requests, on by default): every
+  `PR_POLL_INTERVAL` seconds (120) Kiln reads the pull requests its runs opened. GitHub can't
+  reach Kiln (no public address), so it polls; nothing needs a webhook. A merge or close on
+  GitHub marks the run merged or discarded. When every check run and commit status of the head
+  commit has finished and one failed, the failures (check output, annotations, the end of each
+  failed GitHub Actions job log; capped, redacted, and fenced in the prompt as data from outside)
+  go to a queued fix run. A review that asks for changes, or comments on lines, from someone with
+  write access goes back the same way; several reviews make one fix. The fix continues the latest
+  run of the pull request and its commits are pushed onto the pull request's branch, even with
+  automatic push off, only as a fast-forward: if the branch has commits from elsewhere, Kiln
+  leaves it alone. It then comments on the pull request with the run's summary. At most
+  `PR_MAX_FIXES` (3) fixes per pull request, one at a time; then Kiln notifies you, and the run
+  panel offers **Allow more fixes**. **Check now** on the run panel looks at once.
+- **Issues as tasks** (Settings → Take GitHub issues, off by default): every
+  `ISSUE_POLL_INTERVAL` seconds (300) Kiln lists the repository's open issues with the sandbox's
+  label (`kiln` unless you choose another) and queues a task for each new one, but only when the
+  label was last put on by someone with write access: anyone can open an issue, not label it.
+  The issue's text goes into the prompt fenced as data. Kiln comments on the issue that it's
+  queued; removing the label before the task starts takes it out of the queue. The run starts
+  fresh from the base branch; when it succeeds with commits, Kiln pushes it and opens a pull
+  request with `Closes #<n>` (then follows it like any other), otherwise it comments why not.
+  Removing the label and putting it back queues the issue again.
 - **Queue:** while a run is going, the composer adds tasks to the sandbox's queue; each starts
   when the run before it ends, fresh from the base branch or continuing that run. The queue
   pauses itself when a run doesn't succeed or its checks fail, with the reason, and waits for

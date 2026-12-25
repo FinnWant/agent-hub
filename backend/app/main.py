@@ -64,6 +64,9 @@ async def lifespan(app: FastAPI):
     svc.on_problem = notifier.sandbox_problem
     app.state.runs.on_finished = notifier.run_finished
     app.state.runs.owner.notify = notifier.publish
+    from .github_follow import install as follow_github
+
+    follow_github(app.state.runs)
     svc.reconcile_on_startup()
     # Agents still running in their sandboxes are followed again; their gateway keys stay valid.
     resumable = await asyncio.to_thread(app.state.runs.reconcile_on_startup)
@@ -357,16 +360,24 @@ class SandboxSettings(BaseModel):
     account: Literal["1", "2"] | None = None  # the Claude account its runs use, from the next run
     quality: QualitySettings | None = None    # quality gates, from the next run
     team: bool | None = None                  # runs are a lead with helpers, from the next run
+    follow_prs: bool | None = None            # failing checks and reviews on its pull requests go to an agent
+    take_issues: bool | None = None           # GitHub issues with the label become queued tasks
+    issue_label: str | None = Field(default=None, max_length=50)  # "" goes back to the default
 
 
 @app.patch("/api/sandboxes/{sandbox_id}")
 def update_sandbox(sandbox_id: str, body: SandboxSettings, _: Admin, request: Request, svc: Svc,
                    runs: Runs) -> dict:
+    if body.issue_label is not None:
+        from .issues import set_label
+
+        set_label(svc.db, svc.get(sandbox_id), body.issue_label, auth.client_ip(request))
     sb = svc.update_settings(sandbox_id, auth.client_ip(request), allow_push=body.allow_push,
                              verify_cmd=body.verify_cmd, budget_usd=body.budget_usd,
                              approval_rules=body.approval_rules, base_branch=body.base_branch,
                              account=body.account,
-                             quality=body.quality.model_dump() if body.quality else None, team=body.team)
+                             quality=body.quality.model_dump() if body.quality else None, team=body.team,
+                             follow_prs=body.follow_prs, take_issues=body.take_issues)
     return sandbox_out(sb, runs)
 
 

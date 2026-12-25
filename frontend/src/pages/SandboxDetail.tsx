@@ -11,6 +11,7 @@ import Runs from "../components/Runs";
 import Files from "../components/Files";
 import Changes from "../components/Changes";
 import Preview from "../components/Preview";
+import { PullRequestSettings } from "../components/PullRequestSettings";
 
 type Tab = "runs" | "changes" | "files" | "terminal" | "preview" | "settings";
 const TABS: { id: Tab; label: string }[] = [
@@ -192,6 +193,7 @@ function Settings({ sb, system, onChanged, onDestroy }: {
         <button className="toggle" role="switch" aria-checked={sb.allow_push} aria-labelledby="push-label"
           disabled={saving || (!canPush && !sb.allow_push)} onClick={togglePush} />
       </div>
+      <PullRequestSettings sb={sb} onChanged={onChanged} />
       <AccountSetting sb={sb} system={system} onChanged={onChanged} />
       <TeamSetting sb={sb} system={system} onChanged={onChanged} />
       <BaseBranchSetting sb={sb} onChanged={onChanged} />
